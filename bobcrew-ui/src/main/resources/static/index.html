@@ -55,6 +55,14 @@
         <input id="new-cpus" type="number" min="0.1" step="0.1" placeholder="no limit"
           title="Such as 2 or 0.5; empty for the server's default">
       </label>
+      <label class="field">Cost limit
+        <input id="new-max-cost" type="number" min="0" step="any" placeholder="no limit"
+          title="The most one of Bob's tasks may cost, in Bobcoins (Bob's session.maxCost): Bob refuses new turns past it. A compaction or a clear starts a new task. Empty for no limit">
+      </label>
+      <label class="field">Context window
+        <input id="new-context-window" type="number" min="1000" max="10000000" step="1000" placeholder="server's default"
+          title="The model's context window in tokens, what the Cost button measures the context against (Bob Shell's models have 270000); it does not change Bob. Empty for the server's default">
+      </label>
       <p id="new-limits" class="hint"></p>
     </details>
     <button type="submit">New session</button>
@@ -89,6 +97,8 @@
       <label id="bell" title="Play a sound when the agent needs you (a turn ended, a permission is asked, an error)"><input id="bell-toggle" type="checkbox"> Bell</label>
       <button id="export" type="button" title="Download the whole session as a gzipped HTML file">Export transcript</button>
       <button id="cancel" type="button" class="live-only">Stop</button>
+      <button id="usage" type="button" class="live-only" title="Ask the agent what this session has cost so far and how full its context is (asked only when you click)">Cost</button>
+      <span id="usage-text" class="live-only" hidden></span>
       <button id="compact" type="button" class="live-only" title="Have the agent summarise the conversation and go on from the summary, to free its context window; the transcript stays">Compact</button>
       <button id="clear" type="button" class="danger live-only" title="Start the conversation over, optionally deleting the workspace's files; the session stays open">Clear</button>
       <button id="refresh-secrets" type="button" class="live-only" title="Replace this session's secrets with the values now in ~/.bobcrew/secrets.json, for example after replacing an expired GitHub token (owner only)">Refresh secrets</button>

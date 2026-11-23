@@ -284,6 +284,7 @@ button.active { border-color: var(--accent); color: var(--accent); }
 #clear-dialog button { background: var(--panel); color: var(--text); border-color: var(--border); }
 #clear-dialog button[value=keep] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 #clear-dialog button.danger { color: var(--bad); }
+#usage-text { font-size: 13px; color: var(--muted); white-space: nowrap; }
 #compact-dialog label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
 #compact-dialog textarea { font: inherit; color: var(--text); resize: vertical; }
 #compact-dialog .hint { color: var(--muted); font-size: 13px; }

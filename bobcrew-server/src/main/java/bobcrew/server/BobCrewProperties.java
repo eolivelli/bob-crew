@@ -20,6 +20,7 @@ public record BobCrewProperties(
         @DefaultValue("false") boolean fileDownloadsEnabled,
         @DefaultValue("true") boolean fileUploadsEnabled,
         @DefaultValue("200MB") DataSize maxUploadSize,
+        @DefaultValue("270000") long contextWindow,
         @DefaultValue Agent agent,
         @DefaultValue Docker docker,
         @DefaultValue Git git,

@@ -112,6 +112,8 @@ Node.js 22 and Linux Homebrew. Its entrypoint, `bobcrew-entrypoint`, is the cont
   keeps its value. Images built before this was added still stop at 100 turns ("Task limit reached"): rebuild
   them (`scripts/build-images.sh`) and copy them to the server (`scripts/push-images.sh`). To check an image:
   `docker run --rm --entrypoint ls bobcrew/bob-base /etc/bobcrew/profile.d` lists `30-bob-settings.sh`.
+  The same script sets Bob's cost limit (`session.maxCost`) when the session was created with one
+  ([Cost](#stopping-compacting-clearing-cost-and-container-metrics)); that value replaces a profile's.
 
 `bobcrew/bob-java-python` ([`docker/bob-java-python`](docker/bob-java-python/Dockerfile)) is the
 development template: JDK 21, Maven 3.9 and Python 3.11 (`python`, `python3` and `pip` are 3.11). It is
@@ -161,7 +163,8 @@ user, uid and directory), `showenv NAME` (an environment variable),
 `writefile` (writes `out/hello.txt`), `makelink` (a symbolic link `out/link` to `/etc/passwd`), `recall` (the
 prompts its task has had, so you can see a resumed session remember) and `forget` (deletes its task, so that
 resuming it fails). To a compaction it answers `Summary: ` and its task's prompts (with `slow` in the
-instructions, it runs until stopped instead). Like Bob it keeps its task on disk and offers `session/resume` and Bob's task export and
+instructions, it runs until stopped instead). Its task export carries Bob's `task.costs`: 0.25 and 1000 tokens of
+context per prompt. Like Bob it keeps its task on disk and offers `session/resume` and Bob's task export and
 import.
 
 On your laptop, `scripts/init-ui-config.sh` prepares `~/.bobcrew/` from [`ui.template/`](ui.template/README.md)
@@ -484,7 +487,7 @@ written by the session's own (non-root) user, so they land only where the agent 
 never through a symbolic link. Every upload shows in the conversation with who made it. The limit is
 `bobcrew.max-upload-size` (200 MB) per file; `BOBCREW_FILE_UPLOADS_ENABLED=false` turns uploads off.
 
-## Stopping, compacting, clearing and container metrics
+## Stopping, compacting, clearing, cost and container metrics
 
 **Stop** in a session's header asks the agent to end its turn. It stays usable after a turn ended while the agent
 still sends work it started (Bob can leave a command running past its turn). A turn has no time limit unless the
@@ -498,6 +501,21 @@ session (for Bob, a new task) in the same container, in the same mode. The summa
 with the notes a first prompt carries (repository, secrets, file links). The transcript keeps everything. If the
 summary is stopped or fails, the conversation goes on as before. The summary waits in the server's memory until
 your next prompt, so archiving the session in between loses it.
+
+**Cost** in a session's header asks the agent what the session has cost so far, in Bobcoins, and how full its
+context is: "1.24 Bobcoins · context 84k / 270k (31%)". Bob sends no usage figures over ACP, so the server asks
+for its task export (`_bob/task/export`, which carries the task's costs), only when you click: an export carries
+the whole conversation. The cost adds up every Bob task the session has had (a compaction or a clear starts a new
+one); the context is the current task's, as of its last request to the model. The window is the session's
+setting: ACP does not say which model a turn uses, and Bob's models (`premium-shell`) have 270000 tokens.
+
+Under **Options** when creating a session, **Cost limit** sets Bob's `session.maxCost`: the most one Bob task may
+cost, in Bobcoins; empty means no limit, the default. Bob checks it before each turn, so the turn that crosses it
+finishes, and the next is refused: the transcript says "turn ended: refused (... cost limit ...)". A compaction
+or a clear starts a new task, from nothing again. The image applies the limit (`profile.d/30-bob-settings.sh`), so
+images built before it existed ignore it: rebuild them. **Context window** (default: the server's,
+`BOBCREW_CONTEXT_WINDOW`, 270000) only sets what Cost measures the context against; Bob takes its own from
+the model. Both stay with the session when it is archived and resumed.
 
 **Clear** in a session's header starts the conversation over in the same container. It asks whether to
 keep the workspace's files (useful when the agent has cloned a repository there) or delete them.
@@ -580,6 +598,7 @@ Set as environment variables, or as the Spring properties in
 | `BOBCREW_JWT_SECRET_FILE` | none | File with the HS256 secret (at least 32 bytes) of the tokens made with `issue-token`; without it, those are refused. This or `BOBCREW_OIDC_ISSUER_URI` is required |
 | `BOBCREW_REVOKED_JTI_FILE` | none | File listing revoked token ids, one per line |
 | `BOBCREW_FILE_DOWNLOADS_ENABLED` | `false` | Whether clients may download files from a session's workspace |
+| `BOBCREW_CONTEXT_WINDOW` | `270000` | The context window, in tokens, a session's cost line measures against unless the session was created with its own |
 | `BOBCREW_FILE_UPLOADS_ENABLED` | `true` | Whether clients may upload files into a session's workspace |
 | `BOBCREW_MAX_UPLOAD_SIZE` | `200MB` | Largest file a client may upload |
 | `BOBCREW_AGENT_COMMAND` | `bob,acp,--trust,--accept-license,--disable-mcp,--disable-subagents` | The command run in each container, comma separated |
@@ -722,7 +741,7 @@ Keycloak user without the access role.
 |---|---|
 | `GET /me` | The token's user (`user`), whether they are an admin (`admin`), where the token is from (`issuer`: `oidc` or `token`), the capabilities their sessions may ask for (`capabilities`), how many sessions they may have open (`maxSessions`; 0 for no limit of their own) and their caps on resources (`maxMemoryBytes`, `maxCpus`; null for none) |
 | `GET /sessions` | The sessions the caller may use: their own, those shared with them (all of them for an admin) |
-| `POST /sessions` `{"title": "...", "image": "...", "env": {"NAME": "value"}, "secrets": {"NAME": "value"}, "repository": {"url": "https://...", "branch": "main"}, "capabilities": ["docker"], "resources": {"memory": "8GB", "cpus": 2}, "userProfile": [{"path": ".gitconfig", "contentBase64": "...", "executable": false}], "apiKey": "..."}` | Creates a session and starts its agent in a new container, after cloning `repository` (shallow; `branch` optional) into `/opt/workspace/<name>`; all fields optional (`image` defaults to the server's default image). `secrets` become files in `/run/bobcrew/secrets`, `env` environment variables, `apiKey` the Bob API key of this session's agent in place of the server's ([API keys](#api-keys)), `userProfile` files under `/home/bob` ([User profile files](#user-profile-files)). 400 if the image is not on the server, a variable, secret or user profile file is refused, or the repository is refused or cannot be cloned, a capability is unknown or a resource request is invalid or above the user's cap; 403 for a capability the user may not use |
+| `POST /sessions` `{"title": "...", "image": "...", "env": {"NAME": "value"}, "secrets": {"NAME": "value"}, "repository": {"url": "https://...", "branch": "main"}, "capabilities": ["docker"], "resources": {"memory": "8GB", "cpus": 2}, "userProfile": [{"path": ".gitconfig", "contentBase64": "...", "executable": false}], "apiKey": "...", "maxCost": 5, "contextWindow": 270000}` | Creates a session and starts its agent in a new container, after cloning `repository` (shallow; `branch` optional) into `/opt/workspace/<name>`; all fields optional (`image` defaults to the server's default image). `maxCost` is Bob's cost limit per task in Bobcoins (none, or 0: no limit), `contextWindow` what `usage` measures against (1000 to 10000000; default `bobcrew.context-window`); the session's details show both as `agentSettings`. `secrets` become files in `/run/bobcrew/secrets`, `env` environment variables, `apiKey` the Bob API key of this session's agent in place of the server's ([API keys](#api-keys)), `userProfile` files under `/home/bob` ([User profile files](#user-profile-files)). 400 if the image is not on the server, a variable, secret or user profile file is refused, or the repository is refused or cannot be cloned, a capability is unknown or a resource request is invalid or above the user's cap; 403 for a capability the user may not use |
 | `GET /sessions/{id}` | One session: `id`, `owner`, `sharedWith`, `title`, `image`, `containerId`, `secrets` (names), `ownApiKey` (whether it runs with a key of its own rather than the server's), `repository` (`url`, `branch`, `directory`, or null), `capabilities`, `resources` (`memoryBytes`, `cpus`; null for no limit), `status`, `agent`, `currentMode`, `modes`, `createdAt`, `updatedAt`, `lastSeq` |
 | `DELETE /sessions/{id}` | Closes it and removes its container; with `?archive=true` its details and events are kept first ([Archiving](#archiving-a-session)). Owner or admin only (403 for users it is shared with); with `archive`, 409 when the owner keeps as many archived sessions as they may, and the session stays open |
 | `GET /archives` | The archived sessions the caller may read, newest first: each session's details as when it closed, plus `archivedAt`, `archivedBy`, `eventCount` and `resumable` (whether it can be resumed) |
@@ -740,6 +759,7 @@ Keycloak user without the access role.
 | `POST /sessions/{id}/prompt` `{"text": "..."}` | Starts a turn; progress arrives as events |
 | `POST /sessions/{id}/cancel` | Stops the running turn. When idle it still sends the agent `session/cancel`, for work it started that outlives the turn (Bob can end a turn while a command it started goes on) |
 | `POST /sessions/{id}/clear` `{"wipeWorkspace": true}` | Starts the conversation over (a fresh agent session in the same container, earlier events forgotten); the session stays open. Deletes everything in the workspace unless `wipeWorkspace` is `false` (the body is optional). Only when idle (409 otherwise) |
+| `GET /sessions/{id}/usage` | Asks the agent, now, what the session cost: `{"cost", "contextTokens", "contextWindow", "maxCost", "tasks", "tasksMissing"}`. `cost` sums the session's Bob tasks (`tasksMissing` of them could not be reported); `contextTokens` is the current task's. Nothing is recorded. 409 if the agent does not report costs (no Bob task export) or the session is not open |
 | `POST /sessions/{id}/compact` `{"instructions": "..."}` | Compacts the conversation: the agent writes a summary (a turn, streamed as events between `compacting` and `compacted`), then goes on from it in a new agent session; the transcript stays. The body is optional. Answers 202; only when idle (409 otherwise). If the summary is stopped or fails, an `error` event says so and nothing changes |
 | `POST /sessions/{id}/mode` `{"modeId": "..."}` | Switches the agent's mode |
 | `POST /sessions/{id}/permissions` `{"toolCallId": "...", "optionId": "..."}` | Answers a permission request (the tool call id is in the body because agents' ids can contain `/`) |
@@ -751,7 +771,7 @@ whether it logs its user in with Keycloak, and whether someone is), `/login`, `/
 would carry Keycloak's cross-site origin and be refused), and `GET /api/roles` (`[{"id", "name",
 "description", "image", "secrets", "repository", "branch", "capabilities", "memory", "cpus"}]`, `secrets` being names only) and `GET /api/roles/{id}` (adds
 `prompt` and the raw `manifest`; 404 if there is no such role). It also rewrites `POST /api/sessions`: the page
-sends `{"title", "role", "repository", "capabilities", "resources"}`, and the server receives the role's `image`, `secrets` (values from
+sends `{"title", "role", "repository", "capabilities", "resources", "maxCost", "contextWindow"}`, and the server receives the role's `image`, `secrets` (values from
 `~/.bobcrew/secrets.json`), the file's `BOB_API_KEY` as `apiKey` when it has one, and `userProfile` (files from `~/.bobcrew/user-profile/`), the page's `repository` (`{"url", "branch"}`, or null for none) or else the role's, the page's capabilities (a list, possibly empty) or else the role's, and the page's resources or else the role's (header
 `X-BobCrew-Missing-Secrets` lists the secrets the file does not have; the page may not send `image`, `env`,
 `secrets`, `apiKey` or `userProfile` itself). It rewrites `PUT /api/sessions/{id}/secrets` too: the page sends
@@ -773,8 +793,8 @@ agent containers), stateless coordinators and a small metadata store; `SessionMa
 for that. Also not done yet: renewing GitHub tokens without a person (a GitHub App whose
 8-hour user tokens the UI would refresh and send to its sessions), cloning over ssh, re-cloning after a wipe,
 resuming the sessions of a server that restarted, workspaces that outlive their
-session or are shared between sessions, pulling images, usage and cost figures (Bob Shell 2.1.0 reports
-neither over ACP: no `usage_update`; its costs are only in its own task database), per-session network policies, metrics history,
+session or are shared between sessions, pulling images, live usage figures (Bob Shell 2.1.0 sends no
+`usage_update`, so the cost is asked for on demand), team budgets (Bob's gateway has them, outside ACP), per-session network policies, metrics history,
 capabilities without a privileged container (with a runtime such as Sysbox), a UI shared by many users (each
 runs their own), Keycloak with PostgreSQL in the scripts.
 

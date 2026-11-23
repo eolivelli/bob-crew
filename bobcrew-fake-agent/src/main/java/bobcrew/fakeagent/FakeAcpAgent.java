@@ -51,7 +51,9 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>Like Bob, it keeps each session's task on disk ({@code $HOME/.fake-agent/tasks/<session id>}: its prompts, one per
  * line), so that a container restarted after a crash can {@code session/resume} it. It also offers Bob's task-transfer
  * extension: it advertises {@code agentCapabilities._meta["bob/extensions"] = {"version": 1}} and answers
- * {@code _bob/task/export} ({@code {"version": 1, "tasks": [{"id", "prompts"}]}}) and {@code _bob/task/import}
+ * {@code _bob/task/export} ({@code {"version": 1, "tasks": [{"id", "prompts", "task": {"costs": {"cost",
+ * "contextTokens"}}}]}}, where each prompt costs 0.25 and adds 1000 tokens of context, Bob's shape for its costs)
+ * and {@code _bob/task/import}
  * ({@code {"sessionIds": [a new id]}}). {@code session/resume} of a task it does not have is an error.
  */
 public final class FakeAcpAgent {
@@ -147,7 +149,11 @@ public final class FakeAcpAgent {
                     ObjectNode task = result.putArray("tasks").addObject();
                     task.put("id", sessionId);
                     ArrayNode prompts = task.putArray("prompts");
-                    loadTask(sessionId).forEach(prompts::add);
+                    List<String> seen = loadTask(sessionId);
+                    seen.forEach(prompts::add);
+                    ObjectNode costs = task.putObject("task").putObject("costs");
+                    costs.put("cost", 0.25 * seen.size());
+                    costs.put("contextTokens", 1000L * seen.size());
                     respond(id, result);
                 } catch (IOException e) {
                     respondError(id, -32600, "No such task: " + sessionId);

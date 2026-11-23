@@ -43,7 +43,7 @@ class SessionController {
      */
     record CreateRequest(String title, String image, Map<String, String> env, Map<String, String> secrets,
             RepositoryRequest repository, List<String> capabilities, ResourcesRequest resources,
-            List<ProfileFile> userProfile, String apiKey) {
+            List<ProfileFile> userProfile, String apiKey, Double maxCost, Long contextWindow) {
 
         @Override
         public String toString() {
@@ -51,7 +51,8 @@ class SessionController {
                     + (env == null ? "{}" : env.keySet()) + ", secrets=" + (secrets == null ? "{}" : secrets.keySet())
                     + ", repository=" + repository + ", capabilities=" + capabilities + ", resources=" + resources
                     + ", userProfile=" + (userProfile == null ? "[]" : userProfile.stream().map(ProfileFile::path).toList())
-                    + ", apiKey=" + (apiKey == null || apiKey.isBlank() ? "<none>" : "<set>") + "]";
+                    + ", apiKey=" + (apiKey == null || apiKey.isBlank() ? "<none>" : "<set>") + ", maxCost=" + maxCost
+                    + ", contextWindow=" + contextWindow + "]";
         }
     }
 
@@ -150,8 +151,10 @@ class SessionController {
         Resources resources = request.resources() == null ? Resources.of(null, null, properties.docker(), caller.limits())
                 : Resources.of(request.resources().memory(), request.resources().cpus(), properties.docker(),
                         caller.limits());
+        AgentSettings agentSettings = AgentSettings.of(request.maxCost(), request.contextWindow(), properties);
         return sessions.create(caller, title, request.image(), request.env(), request.secrets(),
-                request.userProfile(), repository, request.capabilities(), resources, request.apiKey()).info();
+                request.userProfile(), repository, request.capabilities(), resources, agentSettings,
+                request.apiKey()).info();
     }
 
     @GetMapping("/sessions/{id}")
@@ -331,6 +334,15 @@ class SessionController {
             throw new ApiException(HttpStatus.CONTENT_TOO_LARGE, "The instructions are too long");
         }
         sessions.compact(caller, id, instructions);
+    }
+
+    /**
+     * What the session has cost so far and how full the agent's context is, asked of the agent now (Bob's task
+     * export); nothing is recorded.
+     */
+    @GetMapping("/sessions/{id}/usage")
+    AgentSession.Usage usage(@PathVariable String id, Caller caller) {
+        return sessions.get(caller, id).usage();
     }
 
     @PostMapping("/sessions/{id}/mode")

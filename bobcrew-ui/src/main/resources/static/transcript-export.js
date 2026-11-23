@@ -168,7 +168,25 @@ function compactedText(event) {
 // The marker for a turn_end event, shown for every turn, so that anything the agent sends later is visibly
 // outside the turn; the page uses it too.
 function turnEndText(stopReason) {
+  if (stopReason === 'refusal') {
+    // Bob Shell refuses a turn only when its cost limit (session.maxCost) is reached, and says nothing else
+    return 'turn ended: refused (for Bob Shell, its cost limit, session.maxCost, is reached)';
+  }
   return !stopReason || stopReason === 'end_turn' ? 'turn ended' : 'turn ended: ' + stopReason;
+}
+
+// What GET /sessions/{id}/usage answered, in a line: the cost so far and how full the context is.
+function usageText(usage) {
+  const thousands = (n) => (n >= 1000 ? Math.round(n / 1000) + 'k' : String(n));
+  const cost = Number(usage.cost || 0);
+  let text = `${cost.toFixed(cost < 10 ? 2 : 1)} Bobcoins`;
+  if (usage.contextWindow > 0) {
+    const percent = Math.round((100 * (usage.contextTokens || 0)) / usage.contextWindow);
+    text += ` · context ${thousands(usage.contextTokens || 0)} / ${thousands(usage.contextWindow)} (${percent}%)`;
+  }
+  if (usage.maxCost) text += ` · limit ${usage.maxCost} per task`;
+  if (usage.tasksMissing > 0) text += ` · ${usage.tasksMissing} of ${usage.tasks} tasks not counted`;
+  return text;
 }
 
 // The one-line description of a shared event: who the session's owner (or an admin) now shares it with.

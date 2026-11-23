@@ -115,6 +115,15 @@ const resumedHtml = ctx.buildTranscriptHtml({ title: 't', id: 'x', owner: 'o', i
 assert(resumedHtml.includes('resumed the session from its archive'));
 assert(!resumedHtml.includes('<script>alert(1)'), 'the user name is escaped');
 
+// a cost-limit refusal says so; the cost line rounds as a person reads it
+assert.strictEqual(ctx.turnEndText('refusal'),
+  'turn ended: refused (for Bob Shell, its cost limit, session.maxCost, is reached)');
+assert.strictEqual(ctx.turnEndText('max_tokens'), 'turn ended: max_tokens');
+assert.strictEqual(ctx.usageText({ cost: 1.2345, contextTokens: 84321, contextWindow: 270000, tasks: 1, tasksMissing: 0 }),
+  '1.23 Bobcoins · context 84k / 270k (31%)');
+assert.strictEqual(ctx.usageText({ cost: 12.36, contextTokens: 500, contextWindow: 270000, tasks: 3, tasksMissing: 1 }),
+  '12.4 Bobcoins · context 500 / 270k (0%) · 1 of 3 tasks not counted');
+
 // a compaction says who asked for it, with their instructions, then that the agent goes on from the summary
 assert.strictEqual(ctx.compactingText({ user: 'alice', data: { instructions: 'keep the tests' } }),
   'alice asked to compact the conversation; the agent writes a summary (instructions: keep the tests)');

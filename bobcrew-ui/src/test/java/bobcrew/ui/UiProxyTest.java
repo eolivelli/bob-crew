@@ -336,9 +336,13 @@ class UiProxyTest {
             .contains("\"body\":{\"capabilities\":[\"docker\"],\"resources\":{\"memory\":\"1GB\"}}");
         for (String bad : new String[] {"{\"capabilities\":\"docker\"}", "{\"capabilities\":[1]}",
                 "{\"resources\":{\"memory\":8}}", "{\"resources\":{\"cpus\":\"2\"}}", "{\"resources\":{\"disk\":\"1GB\"}}",
-                "{\"resources\":[]}"}) {
+                "{\"resources\":[]}", "{\"maxCost\":\"5\"}", "{\"contextWindow\":2.5}",
+                "{\"contextWindow\":\"270000\"}"}) {
             assertThat(post("/api/sessions", bad).statusCode()).as(bad).isEqualTo(400);
         }
+        // and the agent's cost limit and context window, which the server checks
+        assertThat(post("/api/sessions", "{\"maxCost\":2.5,\"contextWindow\":200000}").body())
+            .contains("\"body\":{\"maxCost\":2.5,\"contextWindow\":200000}");
         assertThat(get("/api/roles").body()).contains("\"id\":\"power\"").contains("\"capabilities\":[\"docker\"]")
             .contains("\"memory\":\"8GB\"").contains("\"cpus\":2.0");
 

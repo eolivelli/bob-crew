@@ -106,7 +106,7 @@ class DockerRuntime implements Closeable {
 
     /** What a session's container is made of. */
     record ContainerSpec(String sessionId, String owner, String image, Map<String, String> env,
-            List<String> capabilities, Resources resources) {
+            List<String> capabilities, Resources resources, AgentSettings agentSettings) {
 
         /** Any capability needs a privileged container. */
         boolean privileged() {
@@ -117,7 +117,8 @@ class DockerRuntime implements Closeable {
         public String toString() {
             // the values may be secrets: names only
             return "ContainerSpec[session=" + sessionId + ", owner=" + owner + ", image=" + image + ", env="
-                    + env.keySet() + ", capabilities=" + capabilities + ", resources=" + resources + "]";
+                    + env.keySet() + ", capabilities=" + capabilities + ", resources=" + resources + ", agentSettings="
+                    + agentSettings + "]";
         }
     }
 
@@ -279,6 +280,10 @@ class DockerRuntime implements Closeable {
         }
         env.add("BOBCREW_SESSION_ID=" + spec.sessionId());
         env.add("BOBCREW_SECRETS_DIR=" + SECRETS_DIR);
+        if (spec.agentSettings().maxCostText() != null) {
+            // profile.d/30-bob-settings.sh puts it in Bob's settings (session.maxCost)
+            env.add("BOBCREW_MAX_COST=" + spec.agentSettings().maxCostText());
+        }
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put(LABEL_MANAGED, "true");
         labels.put(LABEL_INSTANCE, settings.instanceId());

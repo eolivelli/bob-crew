@@ -86,6 +86,7 @@ public class SessionManager {
      * @param capabilities what the agent may run besides commands ({@link Capabilities}); null or empty for none.
      * Only those the caller may use ({@link Caller#capabilities()}).
      * @param resources the container's limits, already checked against the caller's ({@link Resources#of})
+     * @param agentSettings the agent's cost limit and context window, already checked ({@link AgentSettings#of})
      * @param apiKey the Bob API key this session uses in place of the server's, which is how each user of a shared
      * server works with their own; null or blank for the server's. Unlike a secret it reaches the agent through
      * the container's environment, the only place Bob reads it from.
@@ -95,7 +96,7 @@ public class SessionManager {
      */
     AgentSession create(Caller caller, String title, String image, Map<String, String> env, Map<String, String> secrets,
             List<ProfileFile> userProfile, GitRepository repository,
-            List<String> capabilities, Resources resources, String apiKey) {
+            List<String> capabilities, Resources resources, AgentSettings agentSettings, String apiKey) {
         String owner = caller.name();
         List<String> checkedCapabilities = Capabilities.check(capabilities, caller.capabilities());
         String chosenImage = image == null || image.isBlank() ? docker.defaultImage() : image.strip();
@@ -106,7 +107,7 @@ public class SessionManager {
         String checkedApiKey = checkApiKey(apiKey);
         String id = UUID.randomUUID().toString();
         AgentSession session = new AgentSession(new DockerRuntime.ContainerSpec(id, owner, chosenImage, checkedEnv,
-                checkedCapabilities, resources),
+                checkedCapabilities, resources, agentSettings),
                 repository, checkedSecrets, checkedUserProfile, title == null || title.isBlank() ? chosenImage : title.strip(), checkedApiKey,
                 docker, properties);
         admit(session, caller, null);
@@ -123,7 +124,9 @@ public class SessionManager {
                         + (checkedCapabilities.isEmpty() ? "" : ", capabilities " + checkedCapabilities
                                 + " (privileged)")
                         + ", memory " + (resources.memoryBytes() == null ? "unlimited" : resources.memoryBytes() + " bytes")
-                        + ", cpus " + (resources.cpus() == null ? "unlimited" : resources.cpus()));
+                        + ", cpus " + (resources.cpus() == null ? "unlimited" : resources.cpus())
+                        + ", cost limit " + (agentSettings.maxCost() == null ? "none" : agentSettings.maxCostText())
+                        + ", context window " + agentSettings.contextWindow());
         return session;
     }
 
@@ -204,6 +207,11 @@ public class SessionManager {
                         ? recorded.path("memoryBytes").asLong() + "B" : null,
                 recorded.path("cpus").isNumber() ? recorded.path("cpus").asDouble() : null, properties.docker(),
                 caller.limits());
+        JsonNode recordedSettings = details.path("agentSettings");
+        AgentSettings agentSettings = AgentSettings.of(
+                recordedSettings.path("maxCost").isNumber() ? recordedSettings.path("maxCost").asDouble() : null,
+                recordedSettings.path("contextWindow").isNumber() ? recordedSettings.path("contextWindow").asLong() : null,
+                properties);
         JsonNode repositoryDetails = details.path("repository");
         GitRepository repository = repositoryDetails.isObject()
                 ? GitRepository.of(repositoryDetails.path("url").asString(null),
@@ -223,7 +231,7 @@ public class SessionManager {
         String checkedApiKey = checkApiKey(apiKey);
         String title = details.path("title").asString(image);
         AgentSession session = new AgentSession(new DockerRuntime.ContainerSpec(entry.id(), entry.owner(), image,
-                Map.of(), checkedCapabilities, resources), repository, checkedSecrets, checkedUserProfile, title,
+                Map.of(), checkedCapabilities, resources, agentSettings), repository, checkedSecrets, checkedUserProfile, title,
                 checkedApiKey, entry.sharedWith(), archive.readEvents(entry.id()), docker, properties);
         admit(session, caller, null);
         try {

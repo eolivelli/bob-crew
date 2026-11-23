@@ -86,6 +86,7 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 | `Capabilities`, `Resources` | What a session may run besides commands (`docker`, `libvirt`), checked against `bobcrew.allowed-capabilities`; and its memory and CPU limits, checked against the server's caps. |
 | `GitRepository` | A repository to clone into a new session: checks the URL (allowed schemes, no credentials) and branch, and names the clone's directory. |
 | `ContainerAcpTransport` | The SDK's `AcpClientTransport` over a container's attach streams. The one class of ours with Reactor types, because the SDK interface has them. |
+| `AgentSettings` | What a session asks of its agent besides its container: Bob's cost limit (`maxCost`, to the container as `BOBCREW_MAX_COST`, which bob-base's `profile.d/30-bob-settings.sh` writes into Bob's settings) and the context window its usage is measured against. In the session's details, so an archive resumes with them. |
 | `ContainerMetrics` | The metrics record (`GET /sessions/{id}/metrics`). |
 | `EventLog` | A session's numbered events with replay; one queue per subscriber. `snapshot()` is what an archive keeps. |
 | `SessionArchive` | Closed sessions kept to read later (`DELETE /sessions/{id}?archive=true`): a directory per session under `bobcrew.archive.dir` with `info.json` (its `Info`, plus `archivedAt`, `archivedBy`, `eventCount`, `resumable`), `events.json` and, when the agent gave one, `agent.json` (Bob's `_bob/task/export`, what resuming needs), each written to a temporary file and renamed. No database, like the rest. |
@@ -203,6 +204,11 @@ see one transcript.
   session (same mode) and keeps the summary in `compactNote` for the next prompt, with `firstPrompt` set again. The
   status is RUNNING throughout, so nothing else gets in; any failure leaves the old ACP session in use. The fake
   agent recognises the prompt by its first words (`FakeAcpAgent.COMPACTION`): keep the two in step.
+- **Usage is asked for, never polled**: Bob sends no usage over ACP. `AgentSession.usage` (`GET /sessions/{id}/usage`)
+  exports each of the session's Bob tasks (`earlierTasks`, kept by `useTask` whenever the ACP session changes,
+  plus the current one) and reads `tasks[0].task.costs`. An export carries the whole conversation, which is why
+  it only happens when a user clicks Cost: do not add a call after each turn. In Bob's ACP server a `refusal` stop
+  reason comes only from its cost limit.
 - **A turn has no time limit by default** (`bobcrew.prompt-timeout` is 0): an agent's turn can rightly take hours.
   When a limit is set and passes, the SDK fails the prompt and sends `$/cancel_request`, which Bob does not act on,
   so `AgentSession.onPromptTimeout` sends `session/cancel` as well; otherwise the session would say idle while the

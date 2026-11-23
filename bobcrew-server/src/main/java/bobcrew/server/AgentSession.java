@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -50,8 +52,20 @@ final class AgentSession {
     /** What clients see of a session. */
     record Info(String id, String owner, List<String> sharedWith, String title, String image, String containerId,
             List<String> secrets, boolean ownApiKey, GitRepository repository,
-            List<String> capabilities, Resources resources, Status status, String agent, String currentMode, List<Mode> modes, Instant createdAt, Instant updatedAt,
+            List<String> capabilities, Resources resources, AgentSettings agentSettings, Status status, String agent, String currentMode, List<Mode> modes, Instant createdAt, Instant updatedAt,
             long lastSeq) {
+    }
+
+    /**
+     * What the session's agent has spent, as it reports it when asked ({@link #usage}).
+     * @param cost what all the agent's tasks in this session cost, in the agent's unit (Bob: Bobcoins)
+     * @param contextTokens the size of the current task's context, as of its last request to the model
+     * @param contextWindow the context window the session assumes ({@link AgentSettings#contextWindow})
+     * @param maxCost the cost limit of each task, or null for none ({@link AgentSettings#maxCost})
+     * @param tasks how many of the agent's tasks the session has had (a compaction or a clear starts a new one)
+     * @param tasksMissing how many of those the agent could not report, so that the cost leaves them out
+     */
+    record Usage(double cost, long contextTokens, long contextWindow, Double maxCost, int tasks, int tasksMissing) {
     }
 
     /** A file a user put in the workspace. */
@@ -121,6 +135,12 @@ final class AgentSession {
 
     /** While a compaction's summary turn runs: the agent's message so far, which is the summary; null otherwise. */
     private volatile StringBuilder compactionSummary;
+
+    /**
+     * The agent's earlier tasks in this session (ACP session ids), oldest first: a compaction, a clear or a failed
+     * resume leaves one behind in the agent's store, and its cost still counts.
+     */
+    private final List<String> earlierTasks = new CopyOnWriteArrayList<>();
 
     /** Whether the agent offers Bob's task export and import ({@code bob/extensions}), so it can be resumed later. */
     private volatile boolean taskTransfer;
@@ -301,7 +321,7 @@ final class AgentSession {
     Info info() {
         return new Info(id, owner, sharedWith.stream().sorted().toList(), title, spec.image(),
                 DockerRuntime.shortId(containerId), secretNames, ownApiKey, repository, spec.capabilities(), spec.resources(),
-                status,
+                spec.agentSettings(), status,
                 agentName,
                 currentMode, modes, createdAt, updatedAt, events.lastSeq());
     }
@@ -480,7 +500,7 @@ final class AgentSession {
             try {
                 AcpSchema.ResumeSessionResponse resumed = opened.resumeSession(
                         new AcpSchema.ResumeSessionRequest(task, DockerRuntime.WORKSPACE, List.of()));
-                this.acpSessionId = task;
+                useTask(task);
                 useModes(resumed.modes());
                 return;
             } catch (AcpConnectionException e) {
@@ -572,8 +592,73 @@ final class AgentSession {
     }
 
     private void useSession(AcpSchema.NewSessionResponse created) {
-        this.acpSessionId = created.sessionId();
+        useTask(created.sessionId());
         useModes(created.modes());
+    }
+
+    private void useTask(String task) {
+        String previous = acpSessionId;
+        if (previous != null && !previous.equals(task) && !earlierTasks.contains(previous)) {
+            earlierTasks.add(previous);
+        }
+        this.acpSessionId = task;
+    }
+
+    /**
+     * Asks the agent what the session has cost so far, and how full its context is: Bob's {@code _bob/task/export}
+     * of each of the session's tasks, whose {@code task.costs} holds {@code cost} and {@code contextTokens}. Bob
+     * sends no usage over ACP otherwise. It is only done when a user asks, since an export carries the whole
+     * transcript of the task.
+     * @throws ApiException 409 if the session is not open or its agent does not report costs, 502 if it reports none
+     */
+    Usage usage() {
+        requireOpen();
+        AcpSyncClient current = client;
+        String task = acpSessionId;
+        if (!taskTransfer || current == null || task == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "This session's agent does not report its costs");
+        }
+        List<String> tasks = new ArrayList<>(earlierTasks);
+        tasks.add(task);
+        double cost = 0;
+        long contextTokens = 0;
+        int missing = 0;
+        for (String each : tasks) {
+            Map<?, ?> costs;
+            try {
+                costs = costsOf(current.sendExtRequest(EXPORT_TASK, Map.of("sessionId", each)));
+            } catch (AcpConnectionException e) {
+                throw new ApiException(HttpStatus.BAD_GATEWAY, "The agent is not reachable: " + rootMessage(e));
+            } catch (RuntimeException e) {
+                log.info("Session {}: the agent did not export task {}: {}", id, each, e.toString());
+                costs = null;
+            }
+            if (costs == null) {
+                missing++;
+                continue;
+            }
+            if (costs.get("cost") instanceof Number spent) {
+                cost += spent.doubleValue();
+            }
+            if (each.equals(task) && costs.get("contextTokens") instanceof Number context) {
+                contextTokens = context.longValue();
+            }
+        }
+        if (missing == tasks.size()) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "The agent did not report its costs");
+        }
+        return new Usage(cost, contextTokens, spec.agentSettings().contextWindow(), spec.agentSettings().maxCost(),
+                tasks.size(), missing);
+    }
+
+    /** {@code tasks[0].task.costs} of an export, or null. */
+    private static Map<?, ?> costsOf(Object export) {
+        if (export instanceof Map<?, ?> result && result.get("tasks") instanceof List<?> tasks && !tasks.isEmpty()
+                && tasks.get(0) instanceof Map<?, ?> first && first.get("task") instanceof Map<?, ?> task
+                && task.get("costs") instanceof Map<?, ?> costs) {
+            return costs;
+        }
+        return null;
     }
 
     private void useModes(AcpSchema.SessionModeState state) {

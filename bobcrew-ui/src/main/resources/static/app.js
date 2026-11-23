@@ -291,6 +291,7 @@ function setStatus(status) {
   updateCancel();
   $('clear').disabled = status !== 'IDLE';
   $('compact').disabled = status !== 'IDLE';
+  $('usage').disabled = !open;
   $('restart').hidden = status !== 'FAILED';
   $('metrics-toggle').disabled = status === 'CLOSED';
   $('upload').disabled = !open || state.uploading;
@@ -316,6 +317,7 @@ function resetView() {
   state.inTurn = false;
   state.workAfterTurn = false;
   $('transcript').replaceChildren();
+  $('usage-text').hidden = true; // another session's figures
 }
 
 function select(id, serverName) {
@@ -673,6 +675,8 @@ $('new-session').addEventListener('submit', async (submit) => {
     const memory = $('new-memory').value.replace(/\s+/g, '').toUpperCase();
     const cpus = $('new-cpus').value ? Number($('new-cpus').value) : null;
     const resources = { ...(memory ? { memory } : {}), ...(cpus ? { cpus } : {}) };
+    const maxCost = $('new-max-cost').value ? Number($('new-max-cost').value) : null;
+    const contextWindow = $('new-context-window').value ? Number($('new-context-window').value) : null;
     const response = await call('POST', createPath, {
       title: $('new-title').value.trim() || (role ? role.name : ''),
       ...(role ? { role: role.id } : {}),
@@ -680,6 +684,8 @@ $('new-session').addEventListener('submit', async (submit) => {
       ...(url ? { repository: { url, ...(branch ? { branch } : {}) } } : role ? { repository: null } : {}),
       ...(capabilities.length || role ? { capabilities } : {}),
       ...(Object.keys(resources).length ? { resources } : {}),
+      ...(maxCost ? { maxCost } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
     });
     const session = await response.json();
     if (server) session.server = server;
@@ -799,6 +805,23 @@ $('clear-dialog').addEventListener('close', async () => {
     refreshSessions(); // the agent's modes start over
   } catch (e) {
     notify(e.message);
+  }
+});
+
+$('usage').addEventListener('click', async () => {
+  if (!currentSession()) return;
+  const shown = $('usage-text');
+  $('usage').disabled = true;
+  try {
+    const usage = await api('GET', sessionApi('/usage'));
+    shown.textContent = usageText(usage);
+    shown.title = `As of ${new Date().toLocaleTimeString()}; the context is the current task's, as of its last `
+      + 'request to the model, out of the window this server assumes. Bob compacts on its own at 90%.';
+    shown.hidden = false;
+  } catch (e) {
+    notify('Cannot get the cost: ' + e.message);
+  } finally {
+    $('usage').disabled = !(state.status === 'IDLE' || state.status === 'RUNNING');
   }
 });
 

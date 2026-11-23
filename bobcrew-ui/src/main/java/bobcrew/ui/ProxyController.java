@@ -380,6 +380,15 @@ class ProxyController {
                     "resources must be {\"memory\": \"8GB\", \"cpus\": 2}, both optional");
             return Optional.empty();
         }
+        // and the agent's cost limit and context window; the server checks the ranges
+        JsonNode maxCost = request.get("maxCost");
+        JsonNode contextWindow = request.get("contextWindow");
+        if ((maxCost != null && !maxCost.isNull() && !maxCost.isNumber())
+                || (contextWindow != null && !contextWindow.isNull() && !contextWindow.isIntegralNumber())) {
+            sendError(response, HttpServletResponse.SC_BAD_REQUEST,
+                    "maxCost must be a number of Bobcoins and contextWindow a number of tokens");
+            return Optional.empty();
+        }
         JsonNode roleId = request.remove("role");
         if (roleId != null && !roleId.isNull() && !roleId.asString("").isBlank()) {
             Optional<RoleRegistry.Role> role = roles.get(roleId.asString(""));

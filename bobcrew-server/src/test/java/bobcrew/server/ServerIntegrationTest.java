@@ -591,6 +591,7 @@ class ServerIntegrationTest {
         body.put("title", "to go on");
         body.put("secrets", Map.of("GH_TOKEN", "first-token"));
         body.put("repository", Map.of("url", TestDocker.SAMPLE_REPOSITORY, "branch", "feature"));
+        body.put("maxCost", 7.5);
         JsonNode session = create(body);
         String id = session.get("id").asString();
         assertThat(ask(id, "remember the harbour")).contains("remember the harbour");
@@ -618,6 +619,7 @@ class ServerIntegrationTest {
         assertThat(info.get("status").asString()).isEqualTo("IDLE");
         assertThat(info.get("title").asString()).isEqualTo("to go on");
         assertThat(info.get("secrets").toString()).isEqualTo("[\"GH_TOKEN\"]");
+        assertThat(info.get("agentSettings").get("maxCost").asDouble()).as("its cost limit too").isEqualTo(7.5);
         assertThat(send("GET", "/archives/" + id, null, alice).statusCode()).as("back to live").isEqualTo(404);
         assertThat(execOutput(info.get("containerId").asString(), "cat", "/run/bobcrew/secrets/GH_TOKEN"))
             .isEqualTo("second-token");
@@ -1004,6 +1006,73 @@ class ServerIntegrationTest {
         assertThat(events(id, 0, event -> event.get("seq").asLong() >= before).stream()
             .filter(event -> "user_prompt".equals(event.get("type").asString()))
             .map(event -> event.get("data").get("text").asString())).contains("lighthouse");
+    }
+
+    @Test
+    void reportsWhatAllTheSessionsTasksCostWhenAsked() throws Exception {
+        String id = createSession(null).get("id").asString();
+        JsonNode usage = usage(id);
+        assertThat(usage.get("cost").asDouble()).isZero();
+        assertThat(usage.get("contextTokens").asLong()).isZero();
+        assertThat(usage.get("contextWindow").asLong()).isEqualTo(270000);
+        assertThat(usage.get("tasks").asInt()).isEqualTo(1);
+
+        // the fake agent's task costs 0.25 and 1000 tokens of context per prompt
+        ask(id, "hello");
+        usage = usage(id);
+        assertThat(usage.get("cost").asDouble()).isEqualTo(0.25);
+        assertThat(usage.get("contextTokens").asLong()).isEqualTo(1000);
+
+        // a compaction starts a new task: the context is the new one's, the cost counts both
+        long before = JSON.readTree(send("GET", "/sessions/" + id, null, alice).body()).get("lastSeq").asLong();
+        send("POST", "/sessions/" + id + "/compact", null, alice);
+        events(id, before, event -> isStatus(event, "IDLE"));
+        ask(id, "again");
+        usage = usage(id);
+        assertThat(usage.get("tasks").asInt()).isEqualTo(2);
+        assertThat(usage.get("tasksMissing").asInt()).isZero();
+        assertThat(usage.get("cost").asDouble()).isEqualTo(0.5);
+        assertThat(usage.get("contextTokens").asLong()).isEqualTo(1000);
+
+        // nothing is recorded in the transcript
+        long seq = JSON.readTree(send("GET", "/sessions/" + id, null, alice).body()).get("lastSeq").asLong();
+        usage(id);
+        assertThat(JSON.readTree(send("GET", "/sessions/" + id, null, alice).body()).get("lastSeq").asLong())
+            .isEqualTo(seq);
+        assertThat(send("GET", "/sessions/no-such-session/usage", null, alice).statusCode()).isEqualTo(404);
+        assertThat(send("GET", "/sessions/" + id + "/usage", null, token("carol")).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void aSessionHasTheCostLimitAndContextWindowItWasCreatedWith() throws Exception {
+        JsonNode plain = createSession("plain");
+        assertThat(plain.get("agentSettings").get("maxCost").isNull()).as("no limit by default").isTrue();
+        assertThat(plain.get("agentSettings").get("contextWindow").asLong()).isEqualTo(270000);
+        assertThat(ask(plain.get("id").asString(), "showenv BOBCREW_MAX_COST")).contains("env BOBCREW_MAX_COST is unset");
+        assertThat(send("DELETE", "/sessions/" + plain.get("id").asString(), null, alice).statusCode()).isEqualTo(204);
+
+        JsonNode limited = create(Map.of("title", "limited", "maxCost", 2.5, "contextWindow", 200000));
+        String id = limited.get("id").asString();
+        assertThat(limited.get("agentSettings").get("maxCost").asDouble()).isEqualTo(2.5);
+        assertThat(limited.get("agentSettings").get("contextWindow").asLong()).isEqualTo(200000);
+        // what the image's profile.d puts in Bob's settings
+        assertThat(ask(id, "showenv BOBCREW_MAX_COST")).contains("env BOBCREW_MAX_COST=2.5");
+        JsonNode usage = usage(id);
+        assertThat(usage.get("contextWindow").asLong()).isEqualTo(200000);
+        assertThat(usage.get("maxCost").asDouble()).isEqualTo(2.5);
+
+        assertThat(create(Map.of("maxCost", 0)).get("agentSettings").get("maxCost").isNull()).as("0 is no limit")
+            .isTrue();
+        for (String bad : new String[] {"{\"maxCost\":-1}", "{\"maxCost\":2000000}", "{\"contextWindow\":10}",
+                "{\"contextWindow\":20000000}"}) {
+            assertThat(send("POST", "/sessions", bad, alice).statusCode()).as(bad).isEqualTo(400);
+        }
+    }
+
+    private JsonNode usage(String id) throws Exception {
+        HttpResponse<String> response = send("GET", "/sessions/" + id + "/usage", null, alice);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return JSON.readTree(response.body());
     }
 
     @Test
