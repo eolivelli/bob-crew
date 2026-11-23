@@ -119,6 +119,11 @@
     </header>
     <dl id="metrics-list"></dl>
   </section>
+  <section id="upload-progress" hidden>
+    <span id="upload-progress-text"></span>
+    <progress id="upload-progress-bar" max="1" value="0"></progress>
+    <button id="upload-cancel" type="button" title="Stop sending; the file is not written, and the files after it are not sent">Cancel upload</button>
+  </section>
   <div id="notice" hidden></div>
   <section id="login-view" hidden>
     <p id="login-message"></p>
@@ -213,6 +218,7 @@
 <script src="links.js"></script>
 <script src="bell.js"></script>
 <script src="transcript-export.js"></script>
+<script src="upload.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -102,6 +102,18 @@
                             </arguments>
                         </configuration>
                     </execution>
+                    <execution>
+                        <id>js-test-upload</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>
+                                <argument>${project.basedir}/src/test/js/upload.test.js</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
         </plugins>

@@ -205,6 +205,16 @@ class UiProxyTest {
     }
 
     @Test
+    void servesTheUploadProgress() throws Exception {
+        // progress, cancel and failures are checked by src/test/js/upload.test.js
+        assertThat(get("/").body()).contains("id=\"upload-progress\"").contains("id=\"upload-cancel\"")
+            .contains("src=\"upload.js\"");
+        HttpResponse<String> script = get("/upload.js");
+        assertThat(script.statusCode()).isEqualTo(200);
+        assertThat(script.body()).contains("function sendUpload").doesNotContain(TOKEN);
+    }
+
+    @Test
     void servesTheAttentionBell() throws Exception {
         // the decision to ring is checked by src/test/js/bell.test.js
         assertThat(get("/").body()).contains("id=\"bell-toggle\"").contains("src=\"bell.js\"")

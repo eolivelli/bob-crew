@@ -845,38 +845,84 @@ $('compact-dialog').addEventListener('close', async () => {
 
 // ---- file uploads ---------------------------------------------------------
 
+// The upload going on, while there is one: its abort function, cleared once its body is all sent (the server
+// is then writing it into the container, which cancelling here would not stop).
+let currentUpload = null;
+
 // Uploads one file at a time; each goes to <folder>/<file name> in the workspace, replacing a file there.
+// The progress bar under the header (upload.js) shows how far the current file is, and Cancel upload stops it
+// and the files after it.
 async function uploadFiles(files, folder) {
   if (!currentSession() || !files.length || state.uploading) return;
   const base = (folder || '').trim().replace(/\/+$/, '');
   const sessionPath = sessionApi('/files');
   state.uploading = true;
   $('upload').disabled = true;
+  $('upload-progress').hidden = false;
   const done = [];
+  const before = () => (done.length ? ` (uploaded before it: ${done.join(', ')})` : '');
   try {
-    for (const file of files) {
-      $('upload').textContent = `Uploading ${done.length + 1}/${files.length}…`;
+    for (const [i, file] of files.entries()) {
+      $('upload').textContent = `Uploading ${i + 1}/${files.length}…`;
       const path = base ? `${base}/${file.name}` : file.name;
+      const started = Date.now();
+      const show = (loaded, total, sent) => {
+        $('upload-progress-text').textContent = uploadProgressText({
+          name: file.name, index: i + 1, count: files.length, loaded, total, elapsedMs: Date.now() - started, sent,
+        });
+        $('upload-progress-bar').value = total > 0 ? loaded / total : 0;
+      };
+      show(0, file.size, false);
+      $('upload-cancel').disabled = false;
+      let result;
       try {
-        await checked(await fetch(`/api${sessionPath}?path=${encodeURIComponent(path)}`, {
-          method: 'PUT',
-          headers: { 'X-BobCrew': '1', 'Content-Type': 'application/octet-stream' },
-          body: file,
-        }));
-        done.push(file.name);
+        const request = sendUpload(`/api${sessionPath}?path=${encodeURIComponent(path)}`, file,
+          (loaded, total) => show(loaded, total, false),
+          () => {
+            show(file.size, file.size, true);
+            currentUpload = null;
+            $('upload-cancel').disabled = true;
+          });
+        currentUpload = request.abort;
+        result = await request.done;
       } catch (e) {
-        notify(`${file.name} was not uploaded: ${e.message}`
-          + (done.length ? ` (uploaded before it: ${done.join(', ')})` : ''));
+        notify(`${file.name} was not uploaded: ${e.message}${before()}`);
         return;
       }
+      if (result.aborted) {
+        const skipped = files.length - i - 1;
+        notify(`Upload cancelled: ${file.name} was not uploaded${skipped ? `, nor the ${skipped} after it` : ''}`
+          + before());
+        return;
+      }
+      const failure = uploadFailure(result);
+      if (failure) {
+        if (failure.login) showLogin(failure.message);
+        notify(`${file.name} was not uploaded: ${failure.message}${before()}`);
+        return;
+      }
+      done.push(file.name);
     }
   } finally {
+    currentUpload = null;
     state.uploading = false;
+    $('upload-progress').hidden = true;
     $('upload').textContent = 'Upload files';
     const session = currentSession();
     if (session) setStatus(session.status);
   }
 }
+
+$('upload-cancel').addEventListener('click', () => {
+  if (currentUpload) currentUpload();
+});
+
+// leaving or reloading the page would cut an upload off: ask first
+window.addEventListener('beforeunload', (unload) => {
+  if (!state.uploading) return;
+  unload.preventDefault();
+  unload.returnValue = '';
+});
 
 $('upload').addEventListener('click', () => {
   if (!currentSession()) return;

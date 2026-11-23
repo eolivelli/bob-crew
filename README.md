@@ -484,7 +484,9 @@ key `bobcrew.theme`; *System* stores nothing).
 session's workspace, in `/opt/workspace` or a folder below it (created if needed); dropping files on the
 conversation uploads them to `/opt/workspace` directly. A file of the same name is replaced. The files are
 written by the session's own (non-root) user, so they land only where the agent itself could write, and
-never through a symbolic link. Every upload shows in the conversation with who made it. The limit is
+never through a symbolic link. While a file goes out, a bar under the header shows how much has been sent,
+the rate and the time left; **Cancel upload** stops it (the file is not written, nor the ones after it), up to the
+moment it is all sent and the server writes it into the container. Every upload shows in the conversation with who made it. The limit is
 `bobcrew.max-upload-size` (200 MB) per file; `BOBCREW_FILE_UPLOADS_ENABLED=false` turns uploads off.
 
 ## Stopping, compacting, clearing, cost and container metrics
