@@ -188,7 +188,7 @@ class ServerIntegrationTest {
         JsonNode prompt = first(events, "user_prompt");
         assertThat(prompt.get("user").asString()).isEqualTo("alice");
         assertThat(prompt.get("data").get("text").asString()).isEqualTo("hello world");
-        assertThat(agentText(events)).isEqualTo("You said: hello world ");
+        assertThat(agentText(events)).contains("hello world ", "[Environment: Running in a Bob Crew Docker container.");
         assertThat(first(events, "turn_end").get("data").get("stopReason").asString()).isEqualTo("end_turn");
         for (int i = 0; i < events.size(); i++) {
             assertThat(events.get(i).get("seq").asLong()).as("sequence numbers are contiguous").isEqualTo(i + 1L);
@@ -942,7 +942,7 @@ class ServerIntegrationTest {
         assertThat(send("POST", "/sessions/" + id + "/prompt", "{\"text\":\"second\"}", alice).statusCode())
             .isEqualTo(202);
         List<JsonNode> next = events(id, seen, event -> isStatus(event, "IDLE"));
-        assertThat(agentText(next)).isEqualTo("You said: second ");
+        assertThat(agentText(next)).contains("second ", "[Environment: Running in a Bob Crew Docker container.");
     }
 
     @Test
@@ -1145,8 +1145,8 @@ class ServerIntegrationTest {
         List<JsonNode> first = events(id, 0, event -> "turn_end".equals(event.get("type").asString()));
         JsonNode cloned = first(first, "repository_cloned");
         assertThat(cloned.get("data").get("path").asString()).isEqualTo("/opt/workspace/sample");
-        assertThat(agentText(first)).contains("has been cloned into /opt/workspace/sample", "(branch feature)",
-                "shallow clone");
+        assertThat(agentText(first)).contains("into /opt/workspace/sample", "(branch feature)",
+                "shallow clone", "AGENTS.md and skills");
         assertThat(first(first, "user_prompt").get("data").get("text").asString())
             .as("the note is not shown as the user's text").isEqualTo("first");
 
@@ -1195,13 +1195,14 @@ class ServerIntegrationTest {
             .isEqualTo(200);
         send("POST", "/sessions/" + id + "/prompt", "{\"text\":\"kept\"}", alice);
         assertThat(agentText(events(id, 0, event -> "turn_end".equals(event.get("type").asString()))))
-            .as("the repository is still there after a clear that keeps files").contains("has been cloned");
+            .as("the repository is still there after a clear that keeps files").contains("into /opt/workspace/sample");
 
         assertThat(send("POST", "/sessions/" + id + "/clear", null, alice).statusCode()).isEqualTo(200);
         assertThat(exists(session.get("containerId").asString(), "/opt/workspace/sample")).isFalse();
         send("POST", "/sessions/" + id + "/prompt", "{\"text\":\"wiped\"}", alice);
         assertThat(agentText(events(id, 0, event -> "turn_end".equals(event.get("type").asString()))))
-            .isEqualTo("You said: wiped ");
+            .contains("wiped ")
+            .doesNotContain("into /opt/workspace/sample");
     }
 
     // ---- uploads -----------------------------------------------------------

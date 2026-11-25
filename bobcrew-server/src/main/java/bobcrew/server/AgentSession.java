@@ -930,10 +930,10 @@ final class AgentSession {
      * The first prompt of a conversation carries notes about the environment: how to share files, and where
      * the repository the session was created with is checked out.
      */
-    private List<AcpSchema.ContentBlock> buildPromptContents(String text, boolean isFirst) {
+    List<AcpSchema.ContentBlock> buildPromptContents(String text, boolean isFirst) {
         StringBuilder notes = new StringBuilder();
-        if (isFirst && properties.fileDownloadsEnabled()) {
-            notes.append("[Instructions: You can share files from the workspace with the user by replying with a file URL (for example file:///opt/workspace/path/to/file or file://relative/path). The user interface will make it clickable for download.]\n\n");
+        if (isFirst) {
+            notes.append(environmentNote()).append("\n\n");
         }
         if (isFirst && repositoryPresent) {
             notes.append(repositoryNote()).append("\n\n");
@@ -954,6 +954,12 @@ final class AgentSession {
         return List.of(new AcpSchema.TextContent(notes + text));
     }
 
+    String environmentNote() {
+        return "[Environment: Running in a Bob Crew Docker container. Workspace is /opt/workspace (user uploads land here). "
+                + "Share workspace files using file:// links (clickable in UI). "
+                + "If authentication fails, ask the user to Refresh secrets or user profile.]";
+    }
+
     String secretsNote() {
         return "[Note: the user gave this session secrets, as files in " + DockerRuntime.SECRETS_DIR + ": "
                 + String.join(", ", secretNames) + ". Read one only where a command needs it (for example "
@@ -962,10 +968,10 @@ final class AgentSession {
     }
 
     String repositoryNote() {
-        return "[Note: the git repository " + repository.url()
+        return "[Repository: Cloned " + repository.url()
                 + (repository.branch() == null ? " (default branch)" : " (branch " + repository.branch() + ")")
-                + " has been cloned into " + repository.path()
-                + ". It is a shallow clone (depth 1, that branch only): run `git fetch --unshallow` if you need its history.]";
+                + " into " + repository.path()
+                + " (shallow clone, run `git fetch --unshallow` for history). Check the repository for AGENTS.md and skills.]";
     }
 
     void setMode(String modeId) {
