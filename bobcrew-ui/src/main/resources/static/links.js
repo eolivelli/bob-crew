@@ -5,7 +5,9 @@
 // whose text and href are set as properties, never from HTML. https links open in a new tab;
 // file links trigger a download from the session's workspace.
 
-const URL_PATTERN = /(?:https:\/\/[^\s<>"'`/]|file:\/\/)[^\s<>"'`]*/g;
+// A URL also ends before "](", where a Markdown link's text (itself a URL) meets its target:
+// [file:///a.md](file:///a.md) holds two URLs, not one.
+const URL_PATTERN = /(?:https:\/\/[^\s<>"'`/]|file:\/\/)(?:(?!\]\()[^\s<>"'`])*/g;
 
 // A URL at the end of a sentence or inside brackets does not own the punctuation after it.
 function trimUrl(candidate) {

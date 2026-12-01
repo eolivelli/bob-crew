@@ -32,6 +32,12 @@ assert.deepStrictEqual(links('[download](file:///workspace/data.json)'),
   [['file:///workspace/data.json', 'file:///workspace/data.json']]);
 assert.deepStrictEqual(links('file://my-doc.docx.'),
   [['file://my-doc.docx', 'file://my-doc.docx']]);
+// a Markdown link whose text is the URL too holds two URLs: the first must not run on into "](...)"
+assert.deepStrictEqual(links('- [file:///opt/workspace/report.md](file:///opt/workspace/report.md) is the summary.'),
+  [['file:///opt/workspace/report.md', 'file:///opt/workspace/report.md'],
+   ['file:///opt/workspace/report.md', 'file:///opt/workspace/report.md']]);
+assert.deepStrictEqual(links('[https://example.com/a](https://example.com/a)'),
+  [['https://example.com/a', 'https://example.com/a'], ['https://example.com/a', 'https://example.com/a']]);
 
 // unsupported schemes and empty file URLs
 for (const text of ['http://example.com', 'ftp://example.com', 'javascript:alert(1)', 'www.example.com', 'example.com',
