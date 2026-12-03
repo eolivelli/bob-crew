@@ -592,6 +592,7 @@ class ServerIntegrationTest {
         body.put("secrets", Map.of("GH_TOKEN", "first-token"));
         body.put("repository", Map.of("url", TestDocker.SAMPLE_REPOSITORY, "branch", "feature"));
         body.put("maxCost", 7.5);
+        body.put("apiKey", "the-old-expired-key");
         JsonNode session = create(body);
         String id = session.get("id").asString();
         assertThat(ask(id, "remember the harbour")).contains("remember the harbour");
@@ -601,7 +602,8 @@ class ServerIntegrationTest {
             .isTrue();
 
         String resume = "/archives/" + id + "/resume";
-        String secrets = JSON.writeValueAsString(Map.of("secrets", Map.of("GH_TOKEN", "second-token")));
+        String secrets = JSON.writeValueAsString(Map.of("secrets", Map.of("GH_TOKEN", "second-token"),
+                "apiKey", "the-new-key"));
         assertThat(send("POST", resume, secrets, token("carol")).statusCode()).isEqualTo(404);
         assertThat(send("POST", resume, JSON.writeValueAsString(Map.of("secrets", Map.of("OTHER", "x"))), alice)
             .statusCode()).isEqualTo(400);
@@ -623,6 +625,7 @@ class ServerIntegrationTest {
         assertThat(send("GET", "/archives/" + id, null, alice).statusCode()).as("back to live").isEqualTo(404);
         assertThat(execOutput(info.get("containerId").asString(), "cat", "/run/bobcrew/secrets/GH_TOKEN"))
             .isEqualTo("second-token");
+        assertThat(ask(id, "showenv BOB_API_KEY")).as("the key given now").contains("env BOB_API_KEY=the-new-key");
 
         String text = ask(id, "recall");
         assertThat(text).contains("remembered:").contains("remember the harbour")
