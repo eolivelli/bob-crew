@@ -621,6 +621,32 @@ public class SessionManager {
         return get(caller, id).metrics();
     }
 
+    /** The session's pending wake-ups ({@link SessionWakeups}). */
+    List<SessionWakeups.View> wakeups(Caller caller, String id) {
+        return get(caller, id).wakeups();
+    }
+
+    /**
+     * Cancels one of the session's wake-ups. Anyone who may use the session may: a wake-up is a prompt to come.
+     * @throws ApiException 404 if there is no such session or wake-up
+     */
+    void cancelWakeup(Caller caller, String id, String wakeupId) {
+        get(caller, id).cancelWakeup(caller.name(), wakeupId);
+    }
+
+    /** Starts the wake-ups' checks and turns that are due. */
+    @Scheduled(fixedDelay = 5_000)
+    void tickWakeups() {
+        Instant now = Instant.now();
+        for (AgentSession session : sessions.values()) {
+            try {
+                session.tickWakeups(now);
+            } catch (RuntimeException e) {
+                log.warn("Session {}: wake-ups failed: {}", session.id(), e.toString());
+            }
+        }
+    }
+
     @Scheduled(fixedDelay = 60_000)
     void closeIdleSessions() {
         Duration limit = properties.idleTimeout();
@@ -629,7 +655,10 @@ public class SessionManager {
         }
         Instant threshold = Instant.now().minus(limit);
         for (AgentSession session : sessions.values()) {
-            if (session.status() != AgentSession.Status.RUNNING && session.updatedAt().isBefore(threshold)) {
+            // a session with a wake-up pending is waiting, not abandoned; wake-ups have their own deadline
+            boolean waiting = session.status() == AgentSession.Status.IDLE && session.hasWakeups();
+            if (session.status() != AgentSession.Status.RUNNING && !waiting
+                    && session.updatedAt().isBefore(threshold)) {
                 log.info("Session {} closed after {} without activity", session.id(), limit);
                 session.close();
                 sessions.remove(session.id());

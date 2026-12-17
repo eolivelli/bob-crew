@@ -152,6 +152,30 @@ function resumedText(event) {
   return `${who} resumed the session`;
 }
 
+// What a wake-up's line says: which one, and why it came.
+function wakeupText(event) {
+  const data = event.data || {};
+  const why = { time: 'its time came', condition: 'its condition succeeded', deadline: 'its deadline passed' }[data.reason];
+  return `wake-up ${data.id || ''}${why ? ': ' + why : ''}`;
+}
+
+// One line about a pending wake-up, for the list above the transcript.
+function wakeupSummary(wakeup) {
+  const time = (instant) => (instant ? new Date(instant).toLocaleString() : '?');
+  const every = wakeup.everySeconds ? formatSeconds(wakeup.everySeconds) : '';
+  const when = wakeup.kind === 'ONCE' ? `once, at ${time(wakeup.nextAt)}`
+    : wakeup.kind === 'REPEAT' ? `every ${every} until ${time(wakeup.deadline)}, next ${time(wakeup.nextAt)}`
+      : `when \`${wakeup.until}\` succeeds (checked every ${every}, until ${time(wakeup.deadline)})`;
+  return `⏰ ${wakeup.id}: ${when}: ${wakeup.message}`;
+}
+
+function formatSeconds(seconds) {
+  for (const [unit, size] of [['d', 86400], ['h', 3600], ['m', 60]]) {
+    if (seconds % size === 0) return seconds / size + unit;
+  }
+  return seconds + 's';
+}
+
 // The one-line description of a compacting event: who asked for the conversation to be compacted, and how. The
 // agent's summary follows as its answer.
 function compactingText(event) {
@@ -216,9 +240,11 @@ function transcriptItems(events) {
         items.push({ type: 'divider', time: event.time, text: 'session cleared' + (event.user ? ' by ' + event.user : '') });
         break;
       case 'user_prompt':
+      case 'wakeup':
         streaming = null;
         plan = null;
-        items.push({ type: 'user', who: event.user, time: event.time, text: data.text });
+        items.push({ type: 'user', who: event.type === 'wakeup' ? wakeupText(event) : event.user, time: event.time,
+          text: data.text });
         break;
       case 'update':
         switch (data.sessionUpdate) {

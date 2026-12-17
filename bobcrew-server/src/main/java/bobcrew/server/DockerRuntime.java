@@ -73,6 +73,15 @@ class DockerRuntime implements Closeable {
      */
     static final String SECRETS_DIR = "/run/bobcrew/secrets";
 
+    /**
+     * Where {@code bobcrew-wakeup} leaves the agent's wake-up requests ({@code *.req}) and reads the server's
+     * {@link #WAKEUP_STATE}: a tmpfs owned by the session's user, like {@link #SECRETS_DIR}.
+     */
+    static final String WAKEUPS_DIR = "/run/bobcrew/wakeups";
+
+    /** What the server last applied of the wake-ups, for {@code bobcrew-wakeup --list}. */
+    static final String WAKEUP_STATE = "state";
+
     /** Written last into {@link #SECRETS_DIR}, so the entrypoint knows every secret is there. */
     static final String SECRETS_READY = ".ready";
 
@@ -137,11 +146,18 @@ class DockerRuntime implements Closeable {
 
     private final BobCrewProperties.Agent agent;
 
+    /** Whether containers get {@link #WAKEUPS_DIR}: the agent may ask for wake-ups. */
+    private final boolean wakeups;
+
+    private final BobCrewProperties.Wakeups wakeupSettings;
+
     private final String secretsMountOptions;
 
     DockerRuntime(BobCrewProperties properties) {
         this.settings = properties.docker();
         this.agent = properties.agent();
+        this.wakeups = properties.wakeups() != null && properties.wakeups().enabled();
+        this.wakeupSettings = properties.wakeups();
         if (!INSTANCE_ID.matcher(settings.instanceId()).matches()) {
             throw new IllegalStateException("bobcrew.docker.instance-id must be letters, digits, '.', '_' or '-'");
         }
@@ -280,6 +296,12 @@ class DockerRuntime implements Closeable {
         }
         env.add("BOBCREW_SESSION_ID=" + spec.sessionId());
         env.add("BOBCREW_SECRETS_DIR=" + SECRETS_DIR);
+        if (wakeups) {
+            env.add("BOBCREW_WAKEUP_DIR=" + WAKEUPS_DIR);
+            // so that bobcrew-wakeup refuses at once what the server would refuse when the turn ends
+            env.add("BOBCREW_WAKEUP_MIN_INTERVAL=" + wakeupSettings.minInterval().toSeconds());
+            env.add("BOBCREW_WAKEUP_MAX_DURATION=" + wakeupSettings.maxDuration().toSeconds());
+        }
         if (spec.agentSettings().maxCostText() != null) {
             // profile.d/30-bob-settings.sh puts it in Bob's settings (session.maxCost)
             env.add("BOBCREW_MAX_COST=" + spec.agentSettings().maxCostText());
@@ -293,7 +315,8 @@ class DockerRuntime implements Closeable {
             .withInit(true)
             .withNetworkMode(settings.network().strip())
             .withAutoRemove(false)
-            .withTmpFs(Map.of(SECRETS_DIR, secretsMountOptions));
+            .withTmpFs(wakeups ? Map.of(SECRETS_DIR, secretsMountOptions, WAKEUPS_DIR, secretsMountOptions)
+                    : Map.of(SECRETS_DIR, secretsMountOptions));
         if (spec.resources().memoryBytes() != null) {
             host.withMemory(spec.resources().memoryBytes());
         }
@@ -433,7 +456,13 @@ class DockerRuntime implements Closeable {
      */
     private ExecResult exec(String containerId, Duration timeout, String user, InputStream stdin, List<String> env,
             List<String> command) {
-        OutputTail output = new OutputTail(4096);
+        return exec(containerId, timeout, user, stdin, env, command, 4096);
+    }
+
+    /** As above, keeping the last {@code outputLimit} bytes of the output. */
+    private ExecResult exec(String containerId, Duration timeout, String user, InputStream stdin, List<String> env,
+            List<String> command, int outputLimit) {
+        OutputTail output = new OutputTail(outputLimit);
         try {
             ExecCreateCmdResponse exec = client.execCreateCmd(containerId)
                 .withCmd(command.toArray(String[]::new))
@@ -656,6 +685,78 @@ class DockerRuntime implements Closeable {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "The secrets were replaced, but the session's setup could not be run again with them");
         }
+    }
+
+    /**
+     * Takes the agent's wake-up requests out of {@link #WAKEUPS_DIR}: each {@code *.req} file (regular files only,
+     * oldest first by name, at most 20, 8 KB each) is read and deleted, as the session's user.
+     * @return the files' contents, oldest first; empty if there are none or they cannot be read
+     */
+    List<String> takeWakeupRequests(String containerId, Duration timeout) {
+        String script = """
+                cd "$1" 2>/dev/null || exit 0
+                n=0
+                for f in *.req; do
+                    [ -f "$f" ] && [ ! -L "$f" ] || continue
+                    n=$((n + 1))
+                    [ "$n" -le 20 ] || break
+                    printf '\\036'
+                    head -c 8192 -- "$f"
+                    rm -f -- "$f"
+                done
+                """;
+        ExecResult result = exec(containerId, timeout, settings.user(), null, List.of(),
+                List.of("sh", "-c", script, "bobcrew-wakeups", WAKEUPS_DIR), 256 * 1024);
+        if (result.exitCode() != 0) {
+            log.warn("Reading the wake-up requests of container {} exited with {}", shortId(containerId),
+                    result.exitCode());
+            return List.of();
+        }
+        List<String> requests = new ArrayList<>();
+        for (String part : result.output().split("\u001e")) {
+            if (!part.isBlank()) {
+                requests.add(part);
+            }
+        }
+        return requests;
+    }
+
+    /**
+     * Replaces {@link #WAKEUP_STATE} in {@link #WAKEUPS_DIR}. The agent is the same user and may have put anything
+     * there, so the file is written to a fresh {@code mktemp} name and renamed over the target, as secrets are.
+     */
+    void writeWakeupState(String containerId, String text, Duration timeout) {
+        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String script = """
+                umask 077
+                tmp=$(mktemp "$1.XXXXXX") || exit 5
+                head -c "$2" > "$tmp" && mv -fT -- "$tmp" "$1" || { rm -f -- "$tmp"; exit 7; }
+                """;
+        ExecResult result = exec(containerId, timeout, settings.user(), new java.io.ByteArrayInputStream(bytes),
+                List.of(), List.of("sh", "-c", script, "bobcrew-wakeups", WAKEUPS_DIR + "/" + WAKEUP_STATE,
+                        Integer.toString(bytes.length)));
+        if (result.exitCode() != 0) {
+            log.warn("Writing the wake-up state of container {} exited with {}", shortId(containerId),
+                    result.exitCode());
+        }
+    }
+
+    /**
+     * Runs a wake-up's condition ({@code bobcrew-wakeup --until}) as the session's user, through the image's
+     * entrypoint so that its {@code profile.d} setup applies, as for {@link #cloneRepository}. {@code timeout(1)}
+     * ends it, and what it started, in time. The command is the agent's own, run with the agent's rights.
+     * @return its exit code (-1 if it did not finish in time) and the tail of its output
+     */
+    ExecResult runCheck(String containerId, String command, Duration timeout) {
+        List<String> argv = new ArrayList<>();
+        String[] entrypoint = client.inspectContainerCmd(containerId).exec().getConfig().getEntrypoint();
+        if (entrypoint != null) {
+            argv.addAll(List.of(entrypoint));
+        }
+        argv.addAll(List.of("timeout", "-k", "5", Long.toString(Math.max(1, timeout.toSeconds())), "sh", "-c", command));
+        ExecResult result = exec(containerId, timeout.plusSeconds(15), settings.user(), null, List.of(), argv);
+        // timeout(1) exits 124 when the command ran out of time, 137 when it had to kill it
+        return result.exitCode() == 124 || result.exitCode() == 137 ? new ExecResult(-1, result.output()) : result;
     }
 
     /**

@@ -138,6 +138,21 @@ const compactedHtml = ctx.buildTranscriptHtml({ title: 't', id: 'x', owner: 'o',
 assert(compactedHtml.includes('asked to compact the conversation'));
 assert(compactedHtml.includes('Summary: all'));
 assert(compactedHtml.includes('conversation compacted by alice'));
+
+// a wake-up is a prompt the server sent: it says which one and why, and its text is escaped
+assert.strictEqual(ctx.wakeupText({ data: { id: 'w2', reason: 'condition' } }), 'wake-up w2: its condition succeeded');
+assert.strictEqual(ctx.wakeupText({ data: { id: 'w1', reason: 'time' } }), 'wake-up w1: its time came');
+const wakeupHtml = ctx.buildTranscriptHtml({ title: 't', id: 'x', owner: 'o', image: 'i' }, [
+  ev(1, 'wakeup', { id: 'w1', reason: 'deadline', text: '[Wake-up w1] ' + evil }),
+  ev(2, 'wakeups', { wakeups: [] })], { user: 'u', when: new Date('2026-11-13T10:00:00Z') });
+assert(wakeupHtml.includes('wake-up w1: its deadline passed'));
+assert(wakeupHtml.includes('[Wake-up w1] &lt;script&gt;') && !wakeupHtml.includes('<script>alert'));
+const repeating = ctx.wakeupSummary({ id: 'w1', kind: 'REPEAT', everySeconds: 900, message: 'report',
+  deadline: '2026-12-17T18:00:00Z', nextAt: '2026-12-17T10:15:00Z' });
+assert(repeating.startsWith('⏰ w1: every 15m until ') && repeating.includes(', next ') && repeating.endsWith(': report'),
+  repeating);
+assert(ctx.wakeupSummary({ id: 'w2', kind: 'UNTIL', everySeconds: 120, until: './done.sh', message: 'go',
+  deadline: '2026-12-17T18:00:00Z' }).startsWith('⏰ w2: when `./done.sh` succeeds (checked every 2m, until '));
 assert(!compactedHtml.includes('<b>keep</b>'), 'the instructions are escaped');
 
 // what a copy button puts on the clipboard for a box of several parts

@@ -37,6 +37,7 @@ import tools.jackson.databind.node.ObjectNode;
  * <li>{@code crash}: exit abruptly in the middle of the turn</li>
  * <li>{@code whoami}: report the user name, uid and working directory the agent runs with</li>
  * <li>{@code showenv NAME}: report the value of environment variable NAME, or that it is unset</li>
+ * <li>{@code shell: COMMAND}: run the rest of that line with {@code sh -c} and report its exit code and output</li>
  * <li>{@code writefile}: write {@code out/hello.txt} under the working directory</li>
  * <li>{@code makelink}: create {@code out/link}, a symbolic link to {@code /etc/passwd}</li>
  * <li>{@code recall}: list the prompts this session's task had before this one, earlier ones included</li>
@@ -312,6 +313,14 @@ public final class FakeAcpAgent {
             java.nio.file.Files.deleteIfExists(link);
             java.nio.file.Files.createSymbolicLink(link, java.nio.file.Path.of("/etc/passwd"));
             chunk(sessionId, "agent_message_chunk", "linked " + link.toAbsolutePath() + " ");
+        }
+        int shell = prompt.indexOf("shell: ");
+        if (shell >= 0) {
+            String command = prompt.substring(shell + "shell: ".length()).split("\\R", 2)[0];
+            Process process = new ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start();
+            process.getOutputStream().close();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+            chunk(sessionId, "agent_message_chunk", "shell exit " + process.waitFor() + ": " + output + " ");
         }
         if (lower.contains("unknown")) {
             ObjectNode update = JSON.createObjectNode();

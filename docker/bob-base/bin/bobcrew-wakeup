@@ -1,0 +1,152 @@
+#!/bin/sh
+# bobcrew-wakeup: asks the bob-crew server to start a new turn of this conversation later.
+#
+# The agent only acts while a turn runs, and only a client starts turns; bob-crew is that client. This writes a
+# request file into BOBCREW_WAKEUP_DIR (a tmpfs the server set up); the server applies the requests when the
+# current turn ends, writes what is scheduled to $BOBCREW_WAKEUP_DIR/state, and starts the turns when they are due.
+set -eu
+
+dir="${BOBCREW_WAKEUP_DIR:-}"
+max_message=4000
+# the server's limits, in seconds (bobcrew.wakeups.min-interval and max-duration)
+min_interval="${BOBCREW_WAKEUP_MIN_INTERVAL:-60}"
+max_duration="${BOBCREW_WAKEUP_MAX_DURATION:-86400}"
+
+usage() {
+  cat <<EOF
+Usage:
+  bobcrew-wakeup --in DURATION MESSAGE                       once, after DURATION
+  bobcrew-wakeup --every DURATION [--for DURATION] MESSAGE   repeatedly, every DURATION
+  bobcrew-wakeup --until COMMAND [--every DURATION] [--for DURATION] MESSAGE
+                         when COMMAND exits 0 (the server runs it here, as you, every DURATION, default ${min_interval}s,
+                         each run at most 2m; no turn is spent on checks), or when --for runs out
+  bobcrew-wakeup --list                                      what is scheduled
+  bobcrew-wakeup --cancel ID|all
+
+DURATION is a number with s, m, h or d (90s, 10m, 2h). --for defaults to the server's limit (${max_duration}s).
+The shortest delay or interval is ${min_interval}s. MESSAGE is what you will be told when the wake-up comes: say what to
+check and what to do (report, fix, cancel the wake-up when done).
+
+The request takes effect when your current turn ends: end your turn after asking, do not wait or poll.
+The wake-up starts a new turn with your MESSAGE (and, for --until, the command's output).
+
+Examples:
+  bobcrew-wakeup --every 15m --for 8h "Check the test run on the cluster with ./status.sh and report progress; when it has finished, summarise the results and run: bobcrew-wakeup --cancel all"
+  bobcrew-wakeup --until 'ssh node1 test -f /data/run/DONE' --every 2m --for 6h "The test run finished (or timed out): collect the results from node1 and report them"
+EOF
+}
+
+die() {
+  echo "bobcrew-wakeup: $*" >&2
+  exit 64
+}
+
+# DURATION -> seconds
+seconds() {
+  case "$1" in
+    ''|*[!0-9smhd]*) return 1 ;;
+  esac
+  number="${1%[smhd]}"
+  unit="${1#"${number}"}"
+  case "${number}" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  case "${unit}" in
+    ''|s) echo "${number}" ;;
+    m) echo $((number * 60)) ;;
+    h) echo $((number * 3600)) ;;
+    d) echo $((number * 86400)) ;;
+    *) return 1 ;;
+  esac
+}
+
+need_dir() {
+  if [ -z "${dir}" ] || [ ! -d "${dir}" ] || [ ! -w "${dir}" ]; then
+    echo "bobcrew-wakeup: wake-ups are not available here (BOBCREW_WAKEUP_DIR is not set up): this is not a bob-crew session, or its server does not allow them" >&2
+    exit 69
+  fi
+}
+
+# writes the request from standard input, atomically
+submit() {
+  tmp=$(mktemp "${dir}/.new.XXXXXX")
+  cat > "${tmp}"
+  mv -f -- "${tmp}" "${dir}/$(date +%s%N)-$$.req"
+}
+
+in_s='' every_s='' for_s='' until_cmd='' action=add cancel_id=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --in) [ "$#" -ge 2 ] || die "--in needs a duration"; in_s=$(seconds "$2") || die "bad duration: $2"; shift 2 ;;
+    --every) [ "$#" -ge 2 ] || die "--every needs a duration"; every_s=$(seconds "$2") || die "bad duration: $2"; shift 2 ;;
+    --for) [ "$#" -ge 2 ] || die "--for needs a duration"; for_s=$(seconds "$2") || die "bad duration: $2"; shift 2 ;;
+    --until) [ "$#" -ge 2 ] || die "--until needs a command"; until_cmd="$2"; shift 2 ;;
+    --list) action=list; shift ;;
+    --cancel) [ "$#" -ge 2 ] || die "--cancel needs a wake-up id, or all"; action=cancel; cancel_id="$2"; shift 2 ;;
+    --) shift; break ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) break ;;
+  esac
+done
+
+case "${action}" in
+  list)
+    need_dir
+    if [ -f "${dir}/state" ]; then
+      cat -- "${dir}/state"
+    else
+      echo "No wake-ups are scheduled."
+    fi
+    pending=$(find "${dir}" -maxdepth 1 -name '*.req' -type f | wc -l)
+    if [ "${pending}" -gt 0 ]; then
+      echo "${pending} request(s) made in this turn are applied when it ends."
+    fi
+    exit 0
+    ;;
+  cancel)
+    need_dir
+    case "${cancel_id}" in
+      *[!A-Za-z0-9]*) die "bad wake-up id: ${cancel_id}" ;;
+    esac
+    printf 'action=cancel\nid=%s\n\n' "${cancel_id}" | submit
+    echo "Cancellation of ${cancel_id} requested; it takes effect when this turn ends."
+    exit 0
+    ;;
+esac
+
+message="$*"
+[ -n "${message}" ] || die "a message is needed: what to do when the wake-up comes (see --help)"
+[ -n "${in_s}${every_s}${until_cmd}" ] || die "say when: --in, --every or --until (see --help)"
+if [ -n "${in_s}" ] && [ -n "${every_s}${until_cmd}${for_s}" ]; then
+  die "--in cannot be combined with --every, --until or --for"
+fi
+case "${until_cmd}" in
+  *'
+'*) die "--until must be one line; put a longer check in a script and run that" ;;
+esac
+for value in "${in_s}" "${every_s}"; do
+  if [ -n "${value}" ] && [ "${value}" -lt "${min_interval}" ]; then
+    die "the shortest delay or interval is ${min_interval}s"
+  fi
+done
+for value in "${in_s}" "${for_s}"; do
+  if [ -n "${value}" ] && [ "${value}" -gt "${max_duration}" ]; then
+    die "the server allows wake-ups at most ${max_duration}s ahead"
+  fi
+done
+# the request's record separator for the server
+message=$(printf '%s' "${message}" | tr -d '\036' | head -c "${max_message}")
+until_cmd=$(printf '%s' "${until_cmd}" | tr -d '\036')
+
+need_dir
+{
+  echo "action=add"
+  [ -z "${in_s}" ] || echo "in=${in_s}"
+  [ -z "${every_s}" ] || echo "every=${every_s}"
+  [ -z "${for_s}" ] || echo "for=${for_s}"
+  [ -z "${until_cmd}" ] || printf 'until=%s\n' "${until_cmd}"
+  echo
+  printf '%s\n' "${message}"
+} | submit
+echo "Wake-up requested. bob-crew schedules it when this turn ends (see bobcrew-wakeup --list then), and starts a new turn with your message when it comes. End your turn now; do not wait or poll."

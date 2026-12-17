@@ -160,6 +160,7 @@ export BOBCREW_AGENT_COMMAND=java,-jar,/opt/fake-agent.jar
 The fake agent reacts to words in the prompt: `tool` (asks permission), `plan`, `slow` (runs until
 stopped), `background` (ends the turn, then keeps sending text until stopped), `crash`, `whoami` (its
 user, uid and directory), `showenv NAME` (an environment variable),
+`shell: COMMAND` (runs the rest of that line with `sh -c`, as the tests run `bobcrew-wakeup`),
 `writefile` (writes `out/hello.txt`), `makelink` (a symbolic link `out/link` to `/etc/passwd`), `recall` (the
 prompts its task has had, so you can see a resumed session remember) and `forget` (deletes its task, so that
 resuming it fails). To a compaction it answers `Summary: ` and its task's prompts (with `slow` in the
@@ -525,6 +526,37 @@ keep the workspace's files (useful when the agent has cloned a repository there)
 **Metrics** opens a small panel with the container's state, uptime, CPU, memory (used and limit),
 process count, network and disk I/O. It is fetched only while the panel is open, every 5 seconds.
 
+## Wake-ups: coming back to something later
+
+An agent only acts during a turn, and only a client starts turns: nothing in Bob Shell schedules one, and a
+command it leaves running does not wake it when it ends (it learns of it at the next prompt), so an agent asked to
+"poll the cluster every few minutes" can only claim it will. bob-crew is the agent's client, so it does the
+waiting: sessions in images built on bob-base have `bobcrew-wakeup`, and the first prompt (and Bob's global rules,
+`~/.bob/rules/bobcrew-waiting.md` in the image) tells the agent to use it, then end its turn:
+
+```sh
+bobcrew-wakeup --in 30m "MESSAGE"                                    # once
+bobcrew-wakeup --every 15m --for 8h "MESSAGE"                        # until the deadline or a cancel
+bobcrew-wakeup --until './check-run.sh' --every 5m --for 10h "MESSAGE"  # when the command exits 0
+bobcrew-wakeup --list ; bobcrew-wakeup --cancel w1|all
+```
+
+The command writes a request into `/run/bobcrew/wakeups` (a tmpfs of the session's user). When the turn ends,
+the server collects it, schedules it, and writes back what is scheduled (for `--list`); a request it refuses (past
+its limits, an unknown id) is an `error` event and a note on the agent's next prompt. When a wake-up comes and the
+session is idle (otherwise once it is), the server starts a turn with the agent's message, as a `wakeup` event in
+place of a `user_prompt`; for `--until`, with the command's exit code and output. `--until` checks run in the
+container as the session's user, through the image's entrypoint (so `profile.d` applies), at most 2 minutes each,
+without the model: waiting costs nothing, each wake-up costs one turn (the session's cost limit applies). If the
+deadline passes first, the agent is woken anyway with the last output.
+
+The UI lists a session's pending wake-ups above the transcript, each with **Cancel** (anyone who may use the
+session may). Clearing the conversation cancels them. They live in the server's memory, so a server restart or
+archiving ends them; while the agent is stopped (failed) they wait, and go on if the session is restarted. An idle
+session with a wake-up pending is not closed for inactivity. `bobcrew.wakeups.*` sets the limits: `enabled` (`BOBCREW_WAKEUPS_ENABLED`, true),
+`max-per-session` (5), `min-interval` (1m, the shortest delay or interval), `max-duration`
+(`BOBCREW_WAKEUP_MAX_DURATION`, 24h, also the default `--for`) and `check-timeout` (2m).
+
 ## Capabilities: Docker and virtual machines
 
 Some work needs more than the agent's container: integration tests that start containers
@@ -627,7 +659,9 @@ stops it; when set and passed, the agent is asked to stop and the session says s
 `bobcrew.event-buffer-size` (5000), and per container `bobcrew.docker.user` (`1000:1000`, never root),
 `bobcrew.docker.stop-timeout` (5s), `bobcrew.docker.max-env-vars`
 (32), `bobcrew.docker.max-env-value-length` (32768); for repositories, `bobcrew.git.clone-timeout` (10m) and
-`bobcrew.git.allowed-schemes` (`https`).
+`bobcrew.git.allowed-schemes` (`https`); for [wake-ups](#wake-ups-coming-back-to-something-later),
+`bobcrew.wakeups.enabled` (`BOBCREW_WAKEUPS_ENABLED`, true), `max-per-session` (5), `min-interval` (1m),
+`max-duration` (`BOBCREW_WAKEUP_MAX_DURATION`, 24h) and `check-timeout` (2m).
 
 **Containers.** Each session's container is created with the labels `bobcrew.managed=true`,
 `bobcrew.instance=<instance id>`, `bobcrew.session` and `bobcrew.owner`. When the server starts, and when
@@ -763,6 +797,8 @@ Keycloak user without the access role.
 | `POST /sessions/{id}/clear` `{"wipeWorkspace": true}` | Starts the conversation over (a fresh agent session in the same container, earlier events forgotten); the session stays open. Deletes everything in the workspace unless `wipeWorkspace` is `false` (the body is optional). Only when idle (409 otherwise) |
 | `GET /sessions/{id}/usage` | Asks the agent, now, what the session cost: `{"cost", "contextTokens", "contextWindow", "maxCost", "tasks", "tasksMissing"}`. `cost` sums the session's Bob tasks (`tasksMissing` of them could not be reported); `contextTokens` is the current task's. Nothing is recorded. 409 if the agent does not report costs (no Bob task export) or the session is not open |
 | `POST /sessions/{id}/compact` `{"instructions": "..."}` | Compacts the conversation: the agent writes a summary (a turn, streamed as events between `compacting` and `compacted`), then goes on from it in a new agent session; the transcript stays. The body is optional. Answers 202; only when idle (409 otherwise). If the summary is stopped or fails, an `error` event says so and nothing changes |
+| `GET /sessions/{id}/wakeups` | The session's pending [wake-ups](#wake-ups-coming-back-to-something-later), oldest first: `[{"id", "kind" (ONCE, REPEAT or UNTIL), "message", "everySeconds", "until", "createdAt", "deadline", "nextAt", "fired"}]` |
+| `DELETE /sessions/{id}/wakeups/{wakeupId}` | Cancels a wake-up (204; 404 if there is none) |
 | `POST /sessions/{id}/mode` `{"modeId": "..."}` | Switches the agent's mode |
 | `POST /sessions/{id}/permissions` `{"toolCallId": "...", "optionId": "..."}` | Answers a permission request (the tool call id is in the body because agents' ids can contain `/`) |
 | `GET /sessions/{id}/events?after=<seq>` | Server-Sent Events: the session's events after `seq`, then new ones |
@@ -785,7 +821,7 @@ bodies are limited to 2 MB.
 Each event is `{"seq", "time", "type", "user", "data"}`. Types: `update` (`data` is the ACP
 `session/update` as the agent sent it), `user_prompt`, `permission_request`,
 `permission_resolved`, `turn_end`, `status`, `error`, `cleared` (the session was cleared: the server dropped all earlier events, and a client shows an empty transcript from here; `data.workspaceWiped` says whether the files went too), `file_uploaded` (`user` uploaded `data.path`, `data.size` bytes), `repository_cloned` (`data.url`, `data.branch`, `data.path`), `shared` (`user` shared the session with
-`data.users`, the whole new list), `secrets_refreshed` (`user` replaced the values of the secrets `data.names`), `user_profile_refreshed` (`user` re-sent `data.count` user profile files), `resumed` (`user` started the agent again: `data.from` is `crash` or `archive`), `compacting` (`user` asked for a compaction, with `data.instructions` if any; the agent's summary follows as a turn, without a `user_prompt`), `compacted` (the agent goes on from that summary in a new session). The server keeps the last 5000 events of a
+`data.users`, the whole new list), `secrets_refreshed` (`user` replaced the values of the secrets `data.names`), `user_profile_refreshed` (`user` re-sent `data.count` user profile files), `resumed` (`user` started the agent again: `data.from` is `crash` or `archive`), `compacting` (`user` asked for a compaction, with `data.instructions` if any; the agent's summary follows as a turn, without a `user_prompt`), `compacted` (the agent goes on from that summary in a new session), `wakeup` (the server started a turn the agent asked for with `bobcrew-wakeup`, in place of a `user_prompt`: `data.id`, `data.text` (what the agent was sent) and `data.reason`, `time`, `condition` or `deadline`), `wakeups` (the pending wake-ups changed: `data.wakeups`, the whole list as `GET .../wakeups` answers it; `user` when a user cancelled one). The server keeps the last 5000 events of a
 session, so a client can reconnect with `after` (or `Last-Event-ID`) and miss nothing.
 
 ## Not in this version

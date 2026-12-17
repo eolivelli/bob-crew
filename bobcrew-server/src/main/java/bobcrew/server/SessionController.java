@@ -310,6 +310,18 @@ class SessionController {
         sessions.get(caller, id).cancel();
     }
 
+    /** The turns the agent asked the server to start later ({@code bobcrew-wakeup}), oldest first. */
+    @GetMapping("/sessions/{id}/wakeups")
+    List<SessionWakeups.View> wakeups(@PathVariable String id, Caller caller) {
+        return sessions.wakeups(caller, id);
+    }
+
+    @DeleteMapping("/sessions/{id}/wakeups/{wakeupId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void cancelWakeup(@PathVariable String id, @PathVariable String wakeupId, Caller caller) {
+        sessions.cancelWakeup(caller, id, wakeupId);
+    }
+
     /**
      * Starts the conversation over; the session stays open. The workspace is wiped too, unless the body says
      * {@code {"wipeWorkspace": false}}.

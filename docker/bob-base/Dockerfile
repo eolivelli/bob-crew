@@ -52,9 +52,12 @@ ENV PATH=/home/bob/.npm-global/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbre
 
 # last, so that editing a snippet does not rebuild the layers above. bin/ holds gh (a wrapper that hands
 # the session's GH_TOKEN secret to the real /usr/bin/gh) and git-credential-bobcrew (the same for git over
-# https://github.com): the token is read from its file when used, never kept in the environment.
+# https://github.com): the token is read from its file when used, never kept in the environment; and
+# bobcrew-wakeup, which asks the server to start a turn later.
 COPY --chmod=755 bin/ /usr/local/bin/
 COPY profile.d/ /etc/bobcrew/profile.d/
+# Bob Shell's global rules: how to wait for something (bobcrew-wakeup, in bin/), since nothing else wakes the agent
+COPY --chown=bob:bob bob-rules/ /home/bob/.bob/rules/
 
 WORKDIR /opt/workspace
 ENTRYPOINT ["/usr/local/bin/bobcrew-entrypoint"]

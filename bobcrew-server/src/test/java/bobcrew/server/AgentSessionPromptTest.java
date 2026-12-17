@@ -16,7 +16,7 @@ class AgentSessionPromptTest {
     private static final BobCrewProperties PROPERTIES = new BobCrewProperties(
             8, 4, Duration.ofSeconds(30), Duration.ZERO, Duration.ofMinutes(2), Duration.ofHours(12),
             5000, true, true, DataSize.ofMegabytes(200), 270_000, null, null, null,
-            List.of(), List.of(), null, null, null);
+            List.of(), List.of(), null, null, null, null);
 
     private static final DockerRuntime.ContainerSpec SPEC = new DockerRuntime.ContainerSpec(
             "00000000-0000-0000-0000-000000000001", "alice", "bobcrew/bob-base:latest",
@@ -29,6 +29,19 @@ class AgentSessionPromptTest {
             .isEqualTo("[Environment: Running in a Bob Crew Docker container. Workspace is /opt/workspace (user uploads land here). "
                     + "Share workspace files using file:// links (clickable in UI). "
                     + "If authentication fails, ask the user to Refresh secrets or user profile.]");
+    }
+
+    @Test
+    void environmentNoteTellsTheAgentHowToWaitWhenWakeupsAreAllowed() {
+        BobCrewProperties withWakeups = new BobCrewProperties(
+                8, 4, Duration.ofSeconds(30), Duration.ZERO, Duration.ofMinutes(2), Duration.ofHours(12),
+                5000, true, true, DataSize.ofMegabytes(200), 270_000, null, null, null,
+                List.of(), List.of(), null, null, null,
+                new BobCrewProperties.Wakeups(true, 5, Duration.ofMinutes(1), Duration.ofHours(24), Duration.ofMinutes(2)));
+        AgentSession session = new AgentSession(SPEC, null, Map.of(), List.of(), "test", null, null, withWakeups);
+        assertThat(session.environmentNote())
+            .endsWith(" " + AgentSession.WAKEUP_GUIDANCE + "]")
+            .contains("`bobcrew-wakeup`", "Never say you are monitoring");
     }
 
     @Test

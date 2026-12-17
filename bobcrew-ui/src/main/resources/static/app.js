@@ -36,6 +36,7 @@ const state = {
   inTurn: false,        // a prompt turn is open (between user_prompt and turn_end)
   workAfterTurn: false, // the agent went on working after its turn ended, so STOP stays usable
   eventTime: null,      // when the event being rendered happened; the boxes it adds carry it as their tooltip
+  wakeups: [],          // the selected session's pending wake-ups, as GET /sessions/{id}/wakeups answers
 };
 
 /** Update kinds that mean the agent is doing something, as opposed to reporting its mode or commands. */
@@ -318,6 +319,42 @@ function resetView() {
   state.workAfterTurn = false;
   $('transcript').replaceChildren();
   $('usage-text').hidden = true; // another session's figures
+  showWakeups([]);
+}
+
+// ---- wake-ups -------------------------------------------------------------
+
+// The pending wake-ups of the selected session, each with a button that cancels it.
+function showWakeups(wakeups) {
+  state.wakeups = wakeups;
+  const list = $('wakeup-list');
+  list.replaceChildren(...wakeups.map((wakeup) => {
+    const item = el('li');
+    item.append(el('span', 'text', wakeupSummary(wakeup)));
+    const cancel = el('button', '', 'Cancel');
+    cancel.type = 'button';
+    cancel.title = 'Cancel this wake-up: the agent will not be woken for it';
+    cancel.addEventListener('click', async () => {
+      cancel.disabled = true;
+      try {
+        await api('DELETE', sessionApi('/wakeups/' + encodeURIComponent(wakeup.id)));
+      } catch (e) {
+        cancel.disabled = false;
+        notify('Could not cancel the wake-up: ' + e.message);
+      }
+    });
+    item.append(cancel);
+    return item;
+  }));
+  $('wakeups').hidden = wakeups.length === 0;
+}
+
+async function loadWakeups() {
+  const selection = state.selection;
+  try {
+    const wakeups = await api('GET', sessionApi('/wakeups'));
+    if (state.selection === selection && Array.isArray(wakeups)) showWakeups(wakeups);
+  } catch (e) { /* an older server: no wake-ups */ }
 }
 
 function select(id, serverName) {
@@ -347,6 +384,7 @@ async function openEvents(id, server) {
     if (info && Number.isFinite(info.lastSeq)) state.bellBaseline = info.lastSeq;
   } catch (e) { /* no bell for this stream */ }
   if (state.selection !== selection) return; // another session was selected meanwhile
+  loadWakeups();
 
   // On a reconnect the browser sends Last-Event-ID, so the server resumes where we were.
   const eventPath = server ? `/api/servers/${encodeURIComponent(server)}/sessions/${encodeURIComponent(id)}/events?after=0`
@@ -421,12 +459,18 @@ function render(event) {
   state.eventTime = event.time || null;
   switch (event.type) {
     case 'user_prompt':
+    case 'wakeup':
       state.streaming = null;
       state.plan = null;
       state.inTurn = true;
       state.workAfterTurn = false;
       updateCancel();
-      addMessage(linked('div', 'msg user', data.text || ''));
+      if (event.type === 'wakeup') add(el('div', 'divider', wakeupText(event)));
+      addMessage(linked('div', event.type === 'wakeup' ? 'msg user wakeup' : 'msg user', data.text || ''));
+      break;
+    case 'wakeups':
+      showWakeups(data.wakeups || []);
+      if (event.user) add(el('div', 'divider', `${event.user} changed the wake-ups`));
       break;
     case 'update':
       if (!state.inTurn && !state.workAfterTurn && WORK_UPDATES.has(data.sessionUpdate)) {

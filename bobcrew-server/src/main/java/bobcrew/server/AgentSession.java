@@ -179,6 +179,12 @@ final class AgentSession {
     /** Whether the repository is in the workspace: cloned, and not wiped since. */
     private volatile boolean repositoryPresent;
 
+    /** The turns the agent asked the server to start later; null when the server does not allow wake-ups. */
+    private final SessionWakeups wakeups;
+
+    /** Why the agent's last wake-up requests were refused, for its next prompt; then null. */
+    private volatile String wakeupNote;
+
     /**
      * @param repository cloned into the workspace when the session starts, or null
      * @param secrets written as files into the container when it starts (names already checked); kept until then
@@ -213,6 +219,8 @@ final class AgentSession {
         this.docker = docker;
         this.properties = properties;
         this.events = new EventLog(properties.eventBufferSize(), history);
+        this.wakeups = properties.wakeups() != null && properties.wakeups().enabled()
+                ? new SessionWakeups(properties.wakeups()) : null;
     }
 
     String id() {
@@ -702,6 +710,11 @@ final class AgentSession {
             useSession(created);
             events.discard();
             events.append(UiEvent.CLEARED, user, Map.of("workspaceWiped", wipeWorkspace));
+            // the new conversation knows nothing of what the old one asked for
+            wakeupNote = null;
+            if (wakeups != null && wakeups.clear()) {
+                wakeupsChanged(user);
+            }
         } finally {
             synchronized (this) {
                 if (status == Status.STARTING) {
@@ -717,21 +730,33 @@ final class AgentSession {
      * @throws ApiException with 409 if the session is not ready for a prompt
      */
     void prompt(String user, String text) {
+        if (!startTurn(UiEvent.USER_PROMPT, user, Map.of("text", text), text)) {
+            throw new ApiException(HttpStatus.CONFLICT, "The session is " + status.name().toLowerCase()
+                    + " and cannot take a prompt now");
+        }
+    }
+
+    /**
+     * Starts a turn if the session is idle, recording {@code type} with {@code data} first; false if it is not idle.
+     * When the turn ends, the agent's wake-up requests are collected before the session is idle again.
+     */
+    private boolean startTurn(String type, String user, Map<String, Object> data, String text) {
         boolean isFirst;
         synchronized (this) {
             if (status != Status.IDLE) {
-                throw new ApiException(HttpStatus.CONFLICT, "The session is " + status.name().toLowerCase()
-                        + " and cannot take a prompt now");
+                return false;
             }
             isFirst = firstPrompt;
             firstPrompt = false;
-            events.append(UiEvent.USER_PROMPT, user, Map.of("text", text));
+            events.append(type, user, data);
             setStatus(Status.RUNNING);
         }
         Thread.ofVirtual().name("prompt-" + id).start(() -> {
             try {
                 List<AcpSchema.ContentBlock> contents = buildPromptContents(text, isFirst);
                 AcpSchema.PromptResponse response = client.prompt(new AcpSchema.PromptRequest(acpSessionId, contents));
+                // before turn_end: clients take it to mean the session takes a prompt again
+                collectWakeups();
                 events.append(UiEvent.TURN_END, null, Map.of("stopReason", response.stopReason()));
             } catch (AcpConnectionException e) {
                 // the connection to the agent is gone, so the session is too
@@ -741,6 +766,7 @@ final class AgentSession {
                     onPromptTimeout();
                 } else {
                     log.warn("Session {}: prompt failed: {}", id, e.toString());
+                    collectWakeups();
                     events.append(UiEvent.ERROR, null, Map.of("message", "The prompt failed: " + rootMessage(e)));
                 }
             } finally {
@@ -752,6 +778,117 @@ final class AgentSession {
                 }
             }
         });
+        return true;
+    }
+
+    /**
+     * Applies the wake-up requests the agent left in its container during the turn ({@code bobcrew-wakeup}), and
+     * writes back what is scheduled for it to read. Runs before the session is idle again, so that no wake-up
+     * starts before the agent's latest requests (a cancellation, say) count. Refused requests are an {@code error}
+     * event for the users and a note on the agent's next prompt.
+     */
+    private void collectWakeups() {
+        String container = containerId;
+        if (wakeups == null || container == null) {
+            return;
+        }
+        try {
+            List<String> files = docker.takeWakeupRequests(container, properties.requestTimeout());
+            if (files.isEmpty()) {
+                return;
+            }
+            SessionWakeups.Applied applied = wakeups.apply(
+                    files.stream().map(SessionWakeups.Request::parse).toList(), Instant.now());
+            if (applied.changed()) {
+                events.append(UiEvent.WAKEUPS, null, Map.of("wakeups", wakeups.list()));
+            }
+            if (!applied.refused().isEmpty()) {
+                String reasons = String.join("; ", applied.refused());
+                events.append(UiEvent.ERROR, null, Map.of("message", "A wake-up the agent asked for was refused: " + reasons));
+                wakeupNote = "[Note: bob-crew refused the wake-up you asked for: " + reasons + ".]";
+            }
+            writeWakeupState(applied.refused());
+        } catch (RuntimeException e) {
+            log.warn("Session {}: collecting wake-up requests failed: {}", id, e.toString());
+        }
+    }
+
+    /** Tells the users ({@link UiEvent#WAKEUPS}) and the agent (its state file) what is scheduled now. */
+    private void wakeupsChanged(String by) {
+        events.append(UiEvent.WAKEUPS, by, Map.of("wakeups", wakeups.list()));
+        writeWakeupState(List.of());
+    }
+
+    private void writeWakeupState(List<String> refused) {
+        String container = containerId;
+        Status current = status;
+        if (container != null && (current == Status.IDLE || current == Status.RUNNING)) {
+            try {
+                docker.writeWakeupState(container, wakeups.stateText(refused), properties.requestTimeout());
+            } catch (RuntimeException e) {
+                log.warn("Session {}: writing the wake-up state failed: {}", id, e.toString());
+            }
+        }
+    }
+
+    /** The session's pending wake-ups, oldest first. */
+    List<SessionWakeups.View> wakeups() {
+        return wakeups == null ? List.of() : wakeups.list();
+    }
+
+    /** Whether a wake-up is pending: the session is waiting for something, not idle. */
+    boolean hasWakeups() {
+        return wakeups != null && !wakeups.isEmpty();
+    }
+
+    /**
+     * Cancels a pending wake-up, for a user.
+     * @throws ApiException 404 if there is no such wake-up
+     */
+    void cancelWakeup(String user, String wakeupId) {
+        if (wakeups == null || !wakeups.cancel(wakeupId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "No such wake-up");
+        }
+        log.info("Session {}: {} cancelled wake-up {}", id, user, wakeupId);
+        wakeupsChanged(user);
+    }
+
+    /**
+     * Moves the wake-ups on, called every few seconds: starts the condition checks that are due (each in a virtual
+     * thread, as the agent's user in its container), and, when the session is idle, the turn of one wake-up that is
+     * due. A wake-up that comes while a turn is running waits for the session to be idle.
+     */
+    void tickWakeups(Instant now) {
+        Status current = status;
+        if (wakeups == null || (current != Status.IDLE && current != Status.RUNNING)) {
+            return;
+        }
+        for (SessionWakeups.View check : wakeups.checksToRun(now)) {
+            Thread.ofVirtual().name("wakeup-check-" + id).start(() -> {
+                DockerRuntime.ExecResult result;
+                try {
+                    result = docker.runCheck(containerId, check.until(), properties.wakeups().checkTimeout());
+                } catch (RuntimeException e) {
+                    log.warn("Session {}: wake-up check {} failed: {}", id, check.id(), e.toString());
+                    result = new DockerRuntime.ExecResult(-1, e.getMessage());
+                }
+                wakeups.checked(check.id(), result.exitCode(), result.output(), Instant.now());
+                touch();
+            });
+        }
+        SessionWakeups.Due due = wakeups.nextDue();
+        if (due == null || status != Status.IDLE) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", due.id());
+        data.put("text", due.text());
+        data.put("reason", due.reason());
+        if (startTurn(UiEvent.WAKEUP, null, data, due.text())) {
+            wakeups.started(due.id(), Instant.now());
+            log.info("Session {}: wake-up {} started a turn ({})", id, due.id(), due.reason());
+            wakeupsChanged(null);
+        }
     }
 
     /**
@@ -946,6 +1083,11 @@ final class AgentSession {
             resumeNote = null;
             notes.append(resumed).append("\n\n");
         }
+        String refused = wakeupNote;
+        if (refused != null) {
+            wakeupNote = null;
+            notes.append(refused).append("\n\n");
+        }
         String compacted = compactNote;
         if (compacted != null) {
             compactNote = null;
@@ -957,8 +1099,19 @@ final class AgentSession {
     String environmentNote() {
         return "[Environment: Running in a Bob Crew Docker container. Workspace is /opt/workspace (user uploads land here). "
                 + "Share workspace files using file:// links (clickable in UI). "
-                + "If authentication fails, ask the user to Refresh secrets or user profile.]";
+                + "If authentication fails, ask the user to Refresh secrets or user profile."
+                + (wakeups == null ? "" : " " + WAKEUP_GUIDANCE) + "]";
     }
+
+    /**
+     * What the agent must know about waiting: it only acts in turns, nothing it starts wakes it, and the one way to
+     * come back later is a wake-up. Without it Bob says it is monitoring something while nothing is.
+     */
+    static final String WAKEUP_GUIDANCE = "You only act while a turn runs: a process you leave running does not "
+            + "wake you when it ends, and you cannot schedule yourself. To check on something later (a test run, a "
+            + "cluster), ask bob-crew for a wake-up with `bobcrew-wakeup` (see `bobcrew-wakeup --help`), then end your "
+            + "turn; it starts a new turn when the time comes. Never say you are monitoring or will report back "
+            + "unless a wake-up is scheduled.";
 
     String secretsNote() {
         return "[Note: the user gave this session secrets, as files in " + DockerRuntime.SECRETS_DIR + ": "

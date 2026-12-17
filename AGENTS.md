@@ -64,7 +64,7 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 | `bobcrew-fake-agent/` | `FakeAcpAgent`: scripted ACP agent, hand-written JSON-RPC, no SDK |
 | `bobcrew-test-support/` | Tests only: `TestKeycloak` (a real Keycloak in Docker, with the realm) and `KeycloakAvailable` (the JUnit condition) |
 | `keycloak/bobcrew-realm.json` | The Keycloak realm: roles, the public `bobcrew-ui` client (PKCE, port-less loopback callback), the audience and limit-attribute mappers, the user profile declaring those attributes. `RealmFileTest` keeps it in step with the code |
-| `docker/bob-base/` | The default session image (UBI 9, Bob Shell, git, gh, Node, Homebrew) and `bobcrew-entrypoint.sh`, the image/server contract |
+| `docker/bob-base/` | The default session image (UBI 9, Bob Shell, git, gh, Node, Homebrew) and `bobcrew-entrypoint.sh`, the image/server contract; `bin/bobcrew-wakeup` and `bob-rules/` (Bob's global rules, on waiting) |
 | `docker/bob-java/` | Example image built on bob-base (JDK 21, Maven, Gradle, Ant) |
 | `docker/bob-java-python/` | Development template image (JDK 21, Maven 3.9, Python 3.11); git/GitHub setup comes from bob-base's `profile.d/40-git.sh` |
 | `docker/bob-power/` | bob-java-python plus Docker Engine, Vagrant/libvirt (QEMU from CentOS Stream 9) and Ansible, for sessions with the docker and libvirt capabilities; `root.d/` starts the daemons asked for |
@@ -88,6 +88,7 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 | `ContainerAcpTransport` | The SDK's `AcpClientTransport` over a container's attach streams. The one class of ours with Reactor types, because the SDK interface has them. |
 | `AgentSettings` | What a session asks of its agent besides its container: Bob's cost limit (`maxCost`, to the container as `BOBCREW_MAX_COST`, which bob-base's `profile.d/30-bob-settings.sh` writes into Bob's settings) and the context window its usage is measured against. In the session's details, so an archive resumes with them. |
 | `ContainerMetrics` | The metrics record (`GET /sessions/{id}/metrics`). |
+| `SessionWakeups` | A session's wake-ups (`bobcrew-wakeup` in the container): parses the request files, applies the limits (`bobcrew.wakeups.*`), keeps the schedule and writes the text of a wake-up's turn and the state file the agent reads. No Docker, no threads: `AgentSession.collectWakeups` (at each turn's end) and `tickWakeups` (every 5 s from `SessionManager`) drive it. |
 | `EventLog` | A session's numbered events with replay; one queue per subscriber. `snapshot()` is what an archive keeps. |
 | `SessionArchive` | Closed sessions kept to read later (`DELETE /sessions/{id}?archive=true`): a directory per session under `bobcrew.archive.dir` with `info.json` (its `Info`, plus `archivedAt`, `archivedBy`, `eventCount`, `resumable`), `events.json` and, when the agent gave one, `agent.json` (Bob's `_bob/task/export`, what resuming needs), each written to a temporary file and renamed. No database, like the rest. |
 | `UiEvent` | The event record clients receive, and the event type names. |
@@ -199,6 +200,15 @@ see one transcript.
 - **SSE is written from the request thread** in a blocking loop (`SessionController.events`), not
   with `SseEmitter`. This relies on virtual threads being enabled. `EventLog.close()` must wake
   waiting readers, otherwise shutdown waits for the keepalive interval.
+- **Nothing wakes the agent but a turn**: Bob only acts inside a turn its client starts; it has no scheduler, a
+  background command ending only shows up at its next prompt, a command blocks 270 s at most, and it kills the
+  process group of an ordinary command when that returns (`&` does not survive it). Wake-ups are the one way back:
+  `bobcrew-wakeup` writes `*.req` files into the tmpfs `/run/bobcrew/wakeups`; `AgentSession.collectWakeups` takes
+  them at the end of every prompt turn, before `turn_end` (clients send the next prompt on it) and so before the
+  session is idle again (a cancellation counts before the next tick), and `tickWakeups` starts the due turn through the same `startTurn` as a prompt, only when idle. `--until`
+  checks run through `DockerRuntime.runCheck` (entrypoint, session's user, `timeout(1)`), never on the server. The
+  environment note and the wake-up text must not contain the fake agent's keywords (`background`, `tool`, `slow`,
+  `plan`, ...), or every test's first turn changes.
 - **Compaction is ours, not Bob's**: Bob's ACP server has no `/compact` (a `/compact` prompt would reach the model
   as text) and sends no usage figures. `AgentSession.compact` runs a summary turn with Bob's template
   (`compactionPrompt`), collects the agent's message chunks while `compactionSummary` is set, then opens a new ACP

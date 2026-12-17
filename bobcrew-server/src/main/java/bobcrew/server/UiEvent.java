@@ -21,7 +21,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * or {@code user_profile_refreshed} (a user re-sent the user profile files; {@code data.count} is the number of
  * files written) or {@code compacting} (a user asked for the conversation to be compacted; {@code data.instructions},
  * if any, are theirs; the agent's summary follows, as a turn) or {@code compacted} (the agent goes on from that
- * summary, in a new session of its own)
+ * summary, in a new session of its own) or {@code wakeup} (a turn the server started because the agent asked for it
+ * with {@code bobcrew-wakeup}: {@code data.id}, {@code data.text}, what the agent was sent, and {@code data.reason},
+ * {@code time}, {@code condition} or {@code deadline}) or {@code wakeups} (the session's pending wake-ups changed;
+ * {@code data.wakeups} is the new list, as {@code GET /sessions/{id}/wakeups} answers it)
  * @param user who caused it, for events caused by a user
  * @param data the details, depending on the type
  */
@@ -62,4 +65,10 @@ public record UiEvent(long seq, Instant time, String type, String user, Object d
 
     /** The conversation was compacted: the agent goes on from the summary, in a new session. */
     public static final String COMPACTED = "compacted";
+
+    /** The server started a turn the agent asked for ({@code bobcrew-wakeup}), in place of a user's prompt. */
+    public static final String WAKEUP = "wakeup";
+
+    /** The session's pending wake-ups changed: {@code data.wakeups} is the whole list. */
+    public static final String WAKEUPS = "wakeups";
 }

@@ -28,7 +28,24 @@ public record BobCrewProperties(
         List<String> adminUsers,
         @DefaultValue Auth auth,
         @DefaultValue Limits limits,
-        @DefaultValue Archive archive) {
+        @DefaultValue Archive archive,
+        @DefaultValue Wakeups wakeups) {
+
+    /**
+     * Wake-ups: new turns the agent asks for from inside its container ({@code bobcrew-wakeup}), since nothing else
+     * starts a turn but a client ({@link SessionWakeups}).
+     */
+    public record Wakeups(
+            @DefaultValue("true") boolean enabled,
+            /* most pending wake-ups one session may have */
+            @DefaultValue("5") int maxPerSession,
+            /* the shortest delay, repeat interval or check interval */
+            @DefaultValue("1m") Duration minInterval,
+            /* how far ahead a wake-up may run, and the default for those that say nothing */
+            @DefaultValue("24h") Duration maxDuration,
+            /* how long one --until check may run before it counts as failed */
+            @DefaultValue("2m") Duration checkTimeout) {
+    }
 
     /** Where closed sessions are kept when their users archive them ({@link SessionArchive}). */
     public record Archive(

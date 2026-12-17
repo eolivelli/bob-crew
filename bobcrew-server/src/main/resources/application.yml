@@ -51,6 +51,17 @@ bobcrew:
     dir: ${BOBCREW_ARCHIVE_DIR:archive}
     # Most archived sessions one user may keep (0: no limit); they delete old ones to archive more
     max-per-user: ${BOBCREW_MAX_ARCHIVES_PER_USER:100}
+  wakeups:
+    # Whether the agent may ask for wake-ups (bobcrew-wakeup in bob-base): turns the server starts later, after a
+    # delay, at an interval, or once a command it runs in the container (as the session's user) succeeds. Each
+    # wake-up is a turn of the model, so it costs what a prompt costs.
+    enabled: ${BOBCREW_WAKEUPS_ENABLED:true}
+    max-per-session: 5
+    # The shortest delay or interval, and how far ahead a wake-up may run (also the default for those that do not say)
+    min-interval: 1m
+    max-duration: ${BOBCREW_WAKEUP_MAX_DURATION:24h}
+    # How long one condition check may run
+    check-timeout: 2m
   agent:
     # The command run in each session's container (the image's entrypoint runs it). It must speak
     # ACP on stdin/stdout. --auto-approve is deliberately absent: users answer permission requests.

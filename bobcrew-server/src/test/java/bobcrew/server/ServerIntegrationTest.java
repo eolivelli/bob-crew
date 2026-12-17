@@ -461,10 +461,12 @@ class ServerIntegrationTest {
         extra.removeAll(imageEnv);
         assertThat(extra.stream().map(entry -> entry.substring(0, entry.indexOf('='))))
             .containsExactlyInAnyOrder("TEST_MARKER", "BOB_API_KEY", "BOBSHELL_API_KEY", "BOBCREW_SESSION_ID",
-                    "BOBCREW_SECRETS_DIR");
+                    "BOBCREW_SECRETS_DIR", "BOBCREW_WAKEUP_DIR", "BOBCREW_WAKEUP_MIN_INTERVAL",
+                    "BOBCREW_WAKEUP_MAX_DURATION");
         assertThat(String.join(" ", container.getConfig().getEnv())).as("docker inspect shows no secret")
             .doesNotContain("a-token");
-        assertThat(container.getHostConfig().getTmpFs()).containsKey(DockerRuntime.SECRETS_DIR);
+        assertThat(container.getHostConfig().getTmpFs()).containsKey(DockerRuntime.SECRETS_DIR)
+            .containsKey(DockerRuntime.WAKEUPS_DIR);
     }
 
     @Test
