@@ -99,6 +99,9 @@ header { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bo
 h1 { font-size: 20px; margin: 0 0 4px; }
 .meta { color: var(--muted); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
 .msg { max-width: 92%; padding: 9px 13px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block { margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); white-space: normal; }
+.code-header { padding: 2px 10px; border-bottom: 1px solid var(--border); font: 11px monospace; color: var(--muted); }
+.code-block pre { margin: 0; padding: 8px 10px; overflow-x: auto; font: 12px/1.45 monospace; white-space: pre; }
 .msg.user { align-self: flex-end; background: var(--user); }
 .msg.agent { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); }
 .msg.thought { align-self: flex-start; background: var(--thought); color: var(--muted); font-size: 13px; font-style: italic; }
@@ -345,16 +348,24 @@ function transcriptItems(events) {
   return items;
 }
 
+// A message's text as HTML: its fenced code blocks (codeSegments, in codeblocks.js) as code with their language,
+// the rest as it is. Everything goes through esc().
+function textHtml(text) {
+  return codeSegments(text || '').map((segment) => (segment.type === 'text' ? esc(segment.text)
+    : `<div class="code-block"><div class="code-header">${esc(segment.lang || 'code')}</div>`
+      + `<pre><code>${esc(segment.code)}</code></pre></div>`)).join('');
+}
+
 function itemHtml(item) {
   const when = formatTimeFull(item.time);
   const tip = when ? ` title="${esc(when)}"` : '';
   switch (item.type) {
     case 'user': {
       const who = [item.who, formatTime(item.time)].filter(Boolean).join(' · ');
-      return `<div class="msg user"${tip}><span class="who">${esc(who)}</span>${esc(item.text)}</div>`;
+      return `<div class="msg user"${tip}><span class="who">${esc(who)}</span>${textHtml(item.text)}</div>`;
     }
     case 'message':
-      return `<div class="msg ${item.kind}"${tip}>${esc(item.text)}</div>`;
+      return `<div class="msg ${item.kind}"${tip}>${textHtml(item.text)}</div>`;
     case 'tool': {
       const status = item.status
         ? `<span class="status status-${cssToken(item.status)}">${esc(item.status.replace('_', ' '))}</span>` : '';

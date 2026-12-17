@@ -2,6 +2,7 @@
 // Needs Node 18 or newer. Maven runs it in the test phase (exec-maven-plugin in bobcrew-ui/pom.xml); -DskipTests skips it.
 const fs = require('fs'), vm = require('vm'), zlib = require('zlib'), assert = require('assert');
 const ctx = vm.createContext({ Blob, Response, CompressionStream, URL, setTimeout, Map, Date, String });
+vm.runInContext(fs.readFileSync(require('path').join(__dirname, '../../main/resources/static/codeblocks.js'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(require('path').join(__dirname, '../../main/resources/static/transcript-export.js'), 'utf8'), ctx);
 const evil = '<script>alert(1)</script><img src=x onerror=alert(2)>"\'&';
 const ev = (seq, type, data, user) => ({ seq, time: '2026-11-13T10:00:00Z', type, user, data });
@@ -138,6 +139,13 @@ const compactedHtml = ctx.buildTranscriptHtml({ title: 't', id: 'x', owner: 'o',
 assert(compactedHtml.includes('asked to compact the conversation'));
 assert(compactedHtml.includes('Summary: all'));
 assert(compactedHtml.includes('conversation compacted by alice'));
+
+// code blocks in a message are exported as code with their language, escaped
+const codeHtml = ctx.buildTranscriptHtml({ title: 't', id: 'x', owner: 'o', image: 'i' }, [
+  ev(1, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'See:\n```markdown\n# <b>T</b>\n```\nend' } })],
+  { user: 'u', when: new Date('2026-11-13T10:00:00Z') });
+assert(codeHtml.includes('See:<div class="code-block"><div class="code-header">markdown</div><pre><code># &lt;b&gt;T&lt;/b&gt;</code></pre></div>end'),
+  'code block exported');
 
 // a wake-up is a prompt the server sent: it says which one and why, and its text is escaped
 assert.strictEqual(ctx.wakeupText({ data: { id: 'w2', reason: 'condition' } }), 'wake-up w2: its condition succeeded');

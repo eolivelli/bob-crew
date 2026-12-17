@@ -414,6 +414,19 @@ function add(node) {
   node.scrollIntoView({ block: 'end' });
 }
 
+// A message whose fenced code blocks are shown as code, each with its copy button, and the rest with its links.
+function formatted(className, text) {
+  const node = el('div', className);
+  setFormatted(node, text);
+  return node;
+}
+
+function setFormatted(node, text) {
+  node.rawText = text;
+  node.replaceChildren(...messageNodes(text, linkify,
+      () => notify('The browser did not allow copying to the clipboard')));
+}
+
 function linked(tag, className, text) {
   const node = el(tag, className);
   node.append(...linkify(text));
@@ -443,7 +456,8 @@ function withCopy(box, text, side) {
 
 // A message with its copy button; returns the message, which is what streaming goes on filling.
 function addMessage(message) {
-  add(withCopy(message, () => message.textContent, message.classList.contains('user') ? 'user' : ''));
+  // the text as written: its code blocks' labels and buttons are not part of it
+  add(withCopy(message, () => message.rawText ?? message.textContent, message.classList.contains('user') ? 'user' : ''));
   return message;
 }
 
@@ -466,7 +480,7 @@ function render(event) {
       state.workAfterTurn = false;
       updateCancel();
       if (event.type === 'wakeup') add(el('div', 'divider', wakeupText(event)));
-      addMessage(linked('div', event.type === 'wakeup' ? 'msg user wakeup' : 'msg user', data.text || ''));
+      addMessage(formatted(event.type === 'wakeup' ? 'msg user wakeup' : 'msg user', data.text || ''));
       break;
     case 'wakeups':
       showWakeups(data.wakeups || []);
@@ -594,7 +608,7 @@ function renderChunk(kind, text) {
     state.streaming = streaming;
   }
   streaming.text += text;
-  streaming.body.replaceChildren(...linkify(streaming.text));
+  setFormatted(streaming.body, streaming.text);
   streaming.body.scrollIntoView({ block: 'end' });
 }
 
