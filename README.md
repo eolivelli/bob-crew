@@ -467,7 +467,17 @@ standalone HTML page, gzipped (`<title>-<date>.html.gz`; `gunzip` it, then open 
 the browser from the events the page has received, so it contains what the server still holds: the
 last `bobcrew.event-buffer-size` events (5000 by default), and the page says so when the start of a
 session is missing. The file has no scripts and carries a Content-Security-Policy that blocks all
-network access.
+network access. Fenced code blocks in messages (```` ```markdown ````, ```` ```java ````, ...) are shown as code
+with their language, in the page with a **Copy** button of their own, in the export as they are.
+
+**Export Bob task** downloads what Bob Shell's `/export json` or `/export markdown` writes (pick the format
+beside the button), which is what Bob's team asks for in a bug report: the agent's own record of the
+conversation (Bob's task, with its messages, tool calls and costs), not bob-crew's transcript. The server asks
+the agent for it when you click (`_bob/task/export`); a session whose conversation was compacted or cleared has
+several Bob tasks, and the file has them all, oldest first, as Bob's export of several tasks does
+(`bob-tasks-<id>-<date>.json`; one task: `bob-task-<id>-<date>.json`). For an archived session it is the export
+kept when it was archived (the task it had then). The Markdown is Bob's own rendering of the JSON, made in the
+browser. It holds whatever was said and printed in the session: read it before attaching it to a ticket.
 
 The **Bell** checkbox in a session's header (off by default) plays a short two-note sound when the
 selected session needs you: its turn ended, it asks for a permission, or it failed. It rings whether the
@@ -783,6 +793,7 @@ Keycloak user without the access role.
 | `GET /archives` | The archived sessions the caller may read, newest first: each session's details as when it closed, plus `archivedAt`, `archivedBy`, `eventCount` and `resumable` (whether it can be resumed) |
 | `GET /archives/{id}` | One of them (404 if there is none or the caller may not read it) |
 | `GET /archives/{id}/events` | Its events, a JSON array of what the event stream sent |
+| `GET /archives/{id}/agent-export` | The agent's export of its task when it was archived, as `GET /sessions/{id}/agent-export` answers (404 if the agent gave none) |
 | `DELETE /archives/{id}` | Deletes it for good. Owner or admin only (403 for users it was shared with) |
 | `POST /archives/{id}/resume` `{"secrets": {"NAME": "value"}, "apiKey": "...", "userProfile": [...]}` | Opens it again, with the same id, in a new container, and resumes its agent's task ([Resuming](#resuming-a-session)); the archive is deleted once it runs. Answers 201 with the session. Owner or admin only (403 for users it was shared with); 409 if the archive has no agent record (`resumable` false in its details) or the session is open already, 429 when the user has as many sessions open as they may (the archive stays), and as for `POST /sessions` |
 | `POST /sessions/{id}/restart` `{"secrets": {"NAME": "value"}}` | Starts a failed session's agent again in its container and resumes its task, with the session's secrets given again (only names it has). Owner or admin only; 409 if the session is not failed or its container is gone |
@@ -799,6 +810,7 @@ Keycloak user without the access role.
 | `POST /sessions/{id}/compact` `{"instructions": "..."}` | Compacts the conversation: the agent writes a summary (a turn, streamed as events between `compacting` and `compacted`), then goes on from it in a new agent session; the transcript stays. The body is optional. Answers 202; only when idle (409 otherwise). If the summary is stopped or fails, an `error` event says so and nothing changes |
 | `GET /sessions/{id}/wakeups` | The session's pending [wake-ups](#wake-ups-coming-back-to-something-later), oldest first: `[{"id", "kind" (ONCE, REPEAT or UNTIL), "message", "everySeconds", "until", "createdAt", "deadline", "nextAt", "fired"}]` |
 | `DELETE /sessions/{id}/wakeups/{wakeupId}` | Cancels a wake-up (204; 404 if there is none) |
+| `GET /sessions/{id}/agent-export` | The agent's own export of the conversation, as Bob Shell's `/export json` writes it: `{"version", "exportedAt", "workspace", "tasks": [{"task", "messages"}]}`, every Bob task the session has had, oldest first. Asked of the agent now (409 if it has no task export) |
 | `POST /sessions/{id}/mode` `{"modeId": "..."}` | Switches the agent's mode |
 | `POST /sessions/{id}/permissions` `{"toolCallId": "...", "optionId": "..."}` | Answers a permission request (the tool call id is in the body because agents' ids can contain `/`) |
 | `GET /sessions/{id}/events?after=<seq>` | Server-Sent Events: the session's events after `seq`, then new ones |

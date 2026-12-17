@@ -659,6 +659,50 @@ final class AgentSession {
                 tasks.size(), missing);
     }
 
+    /**
+     * What Bob Shell's {@code /export json} writes, for bug reports to Bob's team: Bob's {@code _bob/task/export} of
+     * the session's tasks, oldest first, in one document of Bob's own shape ({@code {version, exportedAt,
+     * workspace, tasks}}; Bob's export of several tasks has it too). One task unless a compaction or a clear
+     * started others. Tasks the agent no longer has are left out. Asked of the agent now; nothing is kept.
+     * @throws ApiException 409 if the session is not open or its agent has no task export, 502 if it exports none
+     */
+    Map<String, Object> agentExport() {
+        requireOpen();
+        AcpSyncClient current = client;
+        String task = acpSessionId;
+        if (!taskTransfer || current == null || task == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "This session's agent does not export its tasks");
+        }
+        List<String> ids = new ArrayList<>(earlierTasks);
+        ids.add(task);
+        Map<String, Object> merged = new LinkedHashMap<>();
+        List<Object> tasks = new ArrayList<>();
+        for (String each : ids) {
+            Object export;
+            try {
+                export = current.sendExtRequest(EXPORT_TASK, Map.of("sessionId", each));
+            } catch (AcpConnectionException e) {
+                throw new ApiException(HttpStatus.BAD_GATEWAY, "The agent is not reachable: " + rootMessage(e));
+            } catch (RuntimeException e) {
+                log.info("Session {}: the agent did not export task {}: {}", id, each, e.toString());
+                continue;
+            }
+            if (export instanceof Map<?, ?> result && result.get("tasks") instanceof List<?> exported) {
+                if (merged.isEmpty()) {
+                    merged.put("version", result.get("version"));
+                    merged.put("exportedAt", result.get("exportedAt"));
+                    merged.put("workspace", result.get("workspace"));
+                }
+                tasks.addAll(exported);
+            }
+        }
+        if (tasks.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "The agent did not export its tasks");
+        }
+        merged.put("tasks", tasks);
+        return merged;
+    }
+
     /** {@code tasks[0].task.costs} of an export, or null. */
     private static Map<?, ?> costsOf(Object export) {
         if (export instanceof Map<?, ?> result && result.get("tasks") instanceof List<?> tasks && !tasks.isEmpty()

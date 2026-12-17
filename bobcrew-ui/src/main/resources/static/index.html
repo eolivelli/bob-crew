@@ -96,6 +96,13 @@
       <button id="metrics-toggle" type="button" class="live-only" title="CPU, memory and I/O of the session's container">Metrics</button>
       <label id="bell" title="Play a sound when the agent needs you (a turn ended, a permission is asked, an error)"><input id="bell-toggle" type="checkbox"> Bell</label>
       <button id="export" type="button" title="Download the whole session as a gzipped HTML file">Export transcript</button>
+      <span class="export-bob">
+        <button id="export-bob" type="button" title="Download the agent's own record of the conversation, as Bob Shell's /export writes it: what Bob's team needs in a bug report (all the session's Bob tasks; for an archived session, the task it had when archived)">Export Bob task</button>
+        <select id="export-bob-format" title="Format of the Bob task export, as /export json or /export markdown">
+          <option value="json">JSON</option>
+          <option value="markdown">Markdown</option>
+        </select>
+      </span>
       <button id="cancel" type="button" class="live-only">Stop</button>
       <button id="usage" type="button" class="live-only" title="Ask the agent what this session has cost so far and how full its context is (asked only when you click)">Cost</button>
       <span id="usage-text" class="live-only" hidden></span>
@@ -220,6 +227,7 @@
 </main>
 <script src="links.js"></script>
 <script src="codeblocks.js"></script>
+<script src="bob-export.js"></script>
 <script src="bell.js"></script>
 <script src="transcript-export.js"></script>
 <script src="upload.js"></script>

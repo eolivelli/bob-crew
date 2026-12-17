@@ -588,6 +588,34 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void theAgentsOwnExportHasEveryTaskOfTheSessionAndStaysWithItsArchive() throws Exception {
+        String id = createSession("for a bug report").get("id").asString();
+        ask(id, "the first task");
+        // a clear starts another task of the agent's; the export has both, oldest first
+        assertThat(send("POST", "/sessions/" + id + "/clear", "{\"wipeWorkspace\": false}", alice).statusCode())
+            .isEqualTo(200);
+        ask(id, "the second task");
+        HttpResponse<String> exported = send("GET", "/sessions/" + id + "/agent-export", null, alice);
+        assertThat(exported.statusCode()).as(exported.body()).isEqualTo(200);
+        JsonNode export = JSON.readTree(exported.body());
+        assertThat(export.get("version").asInt()).isEqualTo(1);
+        assertThat(export.get("tasks")).hasSize(2);
+        assertThat(export.get("tasks").get(0).get("prompts").toString()).contains("the first task");
+        assertThat(export.get("tasks").get(1).get("prompts").toString()).contains("the second task")
+            .doesNotContain("the first task");
+        assertThat(send("GET", "/sessions/" + id + "/agent-export", null, token("carol")).statusCode()).isEqualTo(404);
+
+        // an archive keeps the export of the task it had then
+        assertThat(send("DELETE", "/sessions/" + id + "?archive=true", null, alice).statusCode()).isEqualTo(204);
+        HttpResponse<String> archived = send("GET", "/archives/" + id + "/agent-export", null, alice);
+        assertThat(archived.statusCode()).as(archived.body()).isEqualTo(200);
+        assertThat(JSON.readTree(archived.body()).get("tasks").get(0).get("prompts").toString())
+            .contains("the second task");
+        assertThat(send("GET", "/archives/" + id + "/agent-export", null, token("carol")).statusCode()).isEqualTo(404);
+        send("DELETE", "/archives/" + id, null, alice);
+    }
+
+    @Test
     void anArchivedSessionIsResumedWhereItStopped() throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("title", "to go on");

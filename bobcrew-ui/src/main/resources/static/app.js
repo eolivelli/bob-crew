@@ -848,6 +848,25 @@ $('export').addEventListener('click', async () => {
   }
 });
 
+// Bob Shell's /export of the session (or of the archived one), from the agent's own record: JSON as Bob writes it,
+// or Bob's Markdown rendering of it.
+$('export-bob').addEventListener('click', async () => {
+  const archived = state.archive;
+  if (!archived && !currentSession()) return;
+  const format = $('export-bob-format').value;
+  const button = $('export-bob');
+  button.disabled = true;
+  try {
+    const exported = await api('GET', archived ? archiveApi(archived, '/agent-export') : sessionApi('/agent-export'));
+    downloadText(bobExportText(exported, format), bobExportFileName(exported, format, new Date()),
+        format === 'markdown' ? 'text/markdown' : 'application/json');
+  } catch (e) {
+    notify('Cannot export the Bob task: ' + e.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $('clear').addEventListener('click', () => {
   if (!currentSession()) return;
   const dialog = $('clear-dialog');

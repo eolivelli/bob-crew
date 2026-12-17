@@ -568,6 +568,20 @@ public class SessionManager {
         return readable(caller, id).details();
     }
 
+    /**
+     * The agent's own export of an archived session's task ({@code agent.json}, Bob's {@code _bob/task/export} when
+     * it was archived), what Bob Shell's {@code /export json} writes.
+     * @throws ApiException 404 as {@link #archived}, or if the archive has none
+     */
+    Object archivedAgentExport(Caller caller, String id) {
+        Object export = archive.readAgentTask(readable(caller, id).id());
+        if (export == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "This archived session has no export of its agent's task "
+                    + "(its agent could not give one when it was archived)");
+        }
+        return export;
+    }
+
     /** One archived session's events, a JSON array; the caller closes the stream. 404 as {@link #archived}. */
     InputStream archivedEvents(Caller caller, String id) {
         return archive.openEvents(readable(caller, id).id());

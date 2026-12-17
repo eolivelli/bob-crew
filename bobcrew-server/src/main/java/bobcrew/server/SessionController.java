@@ -285,6 +285,12 @@ class SessionController {
         }
     }
 
+    /** The agent's export of the archived session's task, as Bob Shell's {@code /export json} writes it. */
+    @GetMapping("/archives/{id}/agent-export")
+    Object archivedAgentExport(@PathVariable String id, Caller caller) {
+        return sessions.archivedAgentExport(caller, id);
+    }
+
     @DeleteMapping("/archives/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void deleteArchive(@PathVariable String id, Caller caller) {
@@ -355,6 +361,15 @@ class SessionController {
     @GetMapping("/sessions/{id}/usage")
     AgentSession.Usage usage(@PathVariable String id, Caller caller) {
         return sessions.get(caller, id).usage();
+    }
+
+    /**
+     * The agent's own export of the session's conversation, as Bob Shell's {@code /export json} writes it (all the
+     * session's Bob tasks in one document), for bug reports to Bob's team. Asked of the agent now.
+     */
+    @GetMapping("/sessions/{id}/agent-export")
+    Map<String, Object> agentExport(@PathVariable String id, Caller caller) {
+        return sessions.get(caller, id).agentExport();
     }
 
     @PostMapping("/sessions/{id}/mode")
