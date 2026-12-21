@@ -311,6 +311,10 @@ class DockerRuntime implements Closeable {
             env.add("BOBCREW_WAKEUP_MIN_INTERVAL=" + wakeupSettings.minInterval().toSeconds());
             env.add("BOBCREW_WAKEUP_MAX_DURATION=" + wakeupSettings.maxDuration().toSeconds());
         }
+        if (!spec.inputs().isEmpty()) {
+            // profile.d/30-bob-settings.sh lets Bob's file readers reach it (they refuse paths outside the workspace)
+            env.add("BOBCREW_INPUTS_DIR=" + Inputs.DIR);
+        }
         if (spec.agentSettings().maxCostText() != null) {
             // profile.d/30-bob-settings.sh puts it in Bob's settings (session.maxCost)
             env.add("BOBCREW_MAX_COST=" + spec.agentSettings().maxCostText());

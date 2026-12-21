@@ -58,6 +58,13 @@ class ConsoleRendererTest {
     }
 
     @Test
+    void printsTheEndOfAToolCallOnce() {
+        render(update("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Read x\",\"status\":\"failed\"}"));
+        render(update("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t\",\"status\":\"failed\"}"));
+        assertThat(lines).containsExactly("tool: Read x", "tool FAILED: Read x");
+    }
+
+    @Test
     void printsALongMessageWhileItStreams() {
         for (int i = 0; i < 40; i++) {
             render(update("{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"text\":\"tick " + i + " \"}}"));

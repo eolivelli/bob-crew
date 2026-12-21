@@ -88,7 +88,7 @@ class AgentSessionPromptTest {
         AgentSession session = new AgentSession(withInputs, null, Map.of(), List.of(), "test", null, null, PROPERTIES);
         String first = ((AcpSchema.TextContent) session.buildPromptContents("hello", true).get(0)).text();
         assertThat(first).contains("[Inputs: read-only directories given to this session: /opt/inputs/data, "
-                + "/opt/inputs/fixtures.").doesNotContain("/srv/ci");
+                + "/opt/inputs/fixtures.").contains("use shell commands (ls, cat)").doesNotContain("/srv/ci");
         String next = ((AcpSchema.TextContent) session.buildPromptContents("hello", false).get(0)).text();
         assertThat(next).isEqualTo("hello");
     }

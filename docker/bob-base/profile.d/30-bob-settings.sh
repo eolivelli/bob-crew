@@ -9,6 +9,10 @@
 # passes it as BOBCREW_MAX_COST). It replaces what the settings file says, since the user asked for it for this
 # session. Without it, Bob's default (0 = no limit) or the file's value stays.
 #
+# approval.outsideWorkspaceAllowed and the "read" group's enableOutsideWorkspace: set when the session has
+# read-only inputs (the server passes BOBCREW_INPUTS_DIR, /opt/inputs), since Bob's file tools refuse any path
+# outside the workspace without both. Only reading is opened: the other groups keep what the file says.
+#
 # Nothing is printed: stdout carries ACP.
 
 bobcrew_settings="$HOME/.bob/settings/settings.json"
@@ -18,9 +22,16 @@ if command -v jq >/dev/null 2>&1; then
   bobcrew_tmp="$(mktemp "$bobcrew_settings.XXXXXX" 2>/dev/null)" || bobcrew_tmp=""
   if [ -n "$bobcrew_tmp" ]; then
     # a number only: anything else in BOBCREW_MAX_COST is ignored
-    if jq --arg maxCost "${BOBCREW_MAX_COST:-}" '
+    if jq --arg maxCost "${BOBCREW_MAX_COST:-}" --arg inputs "${BOBCREW_INPUTS_DIR:-}" '
           (if .session.maxTurns == null then .session.maxTurns = 0 else . end)
           | (if ($maxCost | test("^[0-9]+(\\.[0-9]+)?$")) then .session.maxCost = ($maxCost | tonumber) else . end)
+          | (if $inputs != "" then
+               .approval.outsideWorkspaceAllowed = true
+               | .approval.permissionOptions = ((.approval.permissionOptions // [])
+                   | if any(.[]; .groupId == "read")
+                     then map(if .groupId == "read" then .enableOutsideWorkspace = true else . end)
+                     else . + [{"groupId": "read", "enableOutsideWorkspace": true}] end)
+             else . end)
         ' "$bobcrew_settings" > "$bobcrew_tmp" 2>/dev/null; then
       mv -f "$bobcrew_tmp" "$bobcrew_settings" 2>/dev/null || rm -f "$bobcrew_tmp"
     else

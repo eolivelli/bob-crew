@@ -1174,7 +1174,8 @@ final class AgentSession {
     String inputsNote() {
         return "[Inputs: read-only directories given to this session: "
                 + spec.inputs().stream().map(Inputs.Input::target).collect(Collectors.joining(", "))
-                + ". Copy what you need to change into the workspace.]";
+                + ". Copy what you need to change into the workspace. If reading them with your file readers is refused as"
+                + " outside the workspace, use shell commands (ls, cat) instead: they are meant to be read.]";
     }
 
     String repositoryNote() {

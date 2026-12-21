@@ -112,12 +112,12 @@ class UnattendedIntegrationTest {
             assertThat(info.toString()).doesNotContain(directory.toString());
 
             send("POST", "/sessions/" + id + "/prompt", JSON.writeValueAsString(Map.of("text",
-                    "shell: cat /opt/inputs/data/hello.txt; touch /opt/inputs/data/new.txt || echo refused-write")));
+                    "shell: echo inputs-env=$BOBCREW_INPUTS_DIR; cat /opt/inputs/data/hello.txt; touch /opt/inputs/data/new.txt || echo refused-write")));
             List<JsonNode> events = events(id, event -> event.get("type").asString().equals("turn_end"));
             JsonNode mounted = events.stream().filter(event -> event.get("type").asString().equals("inputs_mounted"))
                 .findFirst().orElseThrow();
             assertThat(mounted.get("data").get("inputs").get(0).get("path").asString()).isEqualTo("/opt/inputs/data");
-            assertThat(agentText(events)).contains("input-content-42", "refused-write");
+            assertThat(agentText(events)).contains("inputs-env=/opt/inputs", "input-content-42", "refused-write");
             assertThat(Files.exists(allowed.resolve("new.txt"))).isFalse();
         } finally {
             send("DELETE", "/sessions/" + id, null);

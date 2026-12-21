@@ -5,8 +5,10 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import tools.jackson.databind.JsonNode;
@@ -37,6 +39,7 @@ final class ConsoleRenderer {
     private String pendingTime = "";
 
     private final Map<String, String> toolTitles = new HashMap<>();
+    private final Set<String> ended = new HashSet<>();
 
     ConsoleRenderer(Consumer<String> out, boolean showThoughts, boolean showToolOutput) {
         this.out = out;
@@ -155,6 +158,9 @@ final class ConsoleRenderer {
     }
 
     private void finished(String time, String id, String status) {
+        if ((status.equals("completed") || status.equals("failed")) && !ended.add(id)) {
+            return; // Bob can report a tool call's end twice
+        }
         if (status.equals("completed")) {
             line(time, "tool done: " + toolTitles.getOrDefault(id, id));
         } else if (status.equals("failed")) {

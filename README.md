@@ -662,7 +662,10 @@ bobcrew-ci --config-dir /var/lib/jenkins/bobcrew \
   repository. Without one, `--image` names the image (or the server's default), and **every** secret of
   `secrets.json` is given to the session.
 - **`--input NAME=DIR`** (repeatable) mounts a host directory read-only at `/opt/inputs/NAME`, and the agent's first
-  prompt lists the inputs. Docker relabels the directory for SELinux (`:z`, shared), so containers may read it on
+  prompt lists the inputs. Bob's file tools refuse paths outside `/opt/workspace` unless its settings allow it, so
+  for a session with inputs `bob-base` sets `approval.outsideWorkspaceAllowed` and `enableOutsideWorkspace` for the
+  `read` group (reading only; images older than this change need rebuilding), and the prompt tells the agent to fall
+  back on `ls` and `cat`. Docker relabels the directory for SELinux (`:z`, shared), so containers may read it on
   Fedora or RHEL. That changes the labels of its files on the host for good, so give a directory of its own, never
   a system directory or a home directory: the server refuses those. The agent runs as uid 1000 in its container,
   so the files must be readable by that uid (or by everyone).
