@@ -235,7 +235,10 @@ see one transcript.
   session (same mode) and keeps the summary in `compactNote` for the next prompt, with `firstPrompt` set again. The
   status is RUNNING throughout, so nothing else gets in; any failure leaves the old ACP session in use. The fake
   agent recognises the prompt by its first words (`FakeAcpAgent.COMPACTION`): keep the two in step.
-- **Usage is asked for, never polled**: Bob sends no usage over ACP. `AgentSession.usage` (`GET /sessions/{id}/usage`)
+- **Usage is asked for, never polled**: Bob Shell 2.1.0 sends no usage over ACP; 2.2.0 sends `usage_update` (the
+  current task's cost and context) after each request to the model, which the server passes on as any update and
+  the page (`nextLiveUsage` in `transcript-export.js`) and the CI console sum across compactions. The full figure is
+  still asked for: `AgentSession.usage` (`GET /sessions/{id}/usage`)
   exports each of the session's Bob tasks (`earlierTasks`, kept by `useTask` whenever the ACP session changes,
   plus the current one) and reads `tasks[0].task.costs`. An export carries the whole conversation, which is why
   it only happens when a user clicks Cost: do not add a call after each turn. In Bob's ACP server a `refusal` stop

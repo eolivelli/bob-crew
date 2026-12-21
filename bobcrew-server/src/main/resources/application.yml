@@ -25,8 +25,9 @@ bobcrew:
   max-sessions: 8
   # Most open sessions one user may have at a time (0: no limit beyond max-sessions)
   max-sessions-per-user: ${BOBCREW_MAX_SESSIONS_PER_USER:4}
-  # How long initialize, session/new and other short requests may take
-  request-timeout: 30s
+  # How long initialize, session/new and other short requests may take. Bob's session/new waits for its gateway
+  # (profile, model info), which at times takes a minute or more
+  request-timeout: ${BOBCREW_REQUEST_TIMEOUT:2m}
   # How long one prompt turn may take before the agent is asked to stop (0: no limit, the turn lasts until it
   # ends or a user stops it; an agent's turn can rightly take hours)
   prompt-timeout: ${BOBCREW_PROMPT_TIMEOUT:0}

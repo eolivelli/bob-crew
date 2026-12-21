@@ -58,6 +58,17 @@ class ConsoleRendererTest {
     }
 
     @Test
+    void endsATurnWithTheAgentsLatestUsage() {
+        render(update("{\"sessionUpdate\":\"usage_update\",\"used\":84321,\"size\":200000,\"cost\":{\"amount\":1.25}}"));
+        render("{\"type\":\"turn_end\",\"data\":{\"stopReason\":\"end_turn\"}}");
+        render("{\"type\":\"compacted\",\"data\":{}}");
+        render(update("{\"sessionUpdate\":\"usage_update\",\"used\":3000,\"size\":0,\"cost\":{\"amount\":0.25}}"));
+        render("{\"type\":\"turn_end\",\"data\":{\"stopReason\":\"end_turn\"}}");
+        assertThat(lines).containsExactly("== turn ended: end_turn (1.25 Bobcoins, context 84k / 200k)",
+                "conversation compacted", "== turn ended: end_turn (1.50 Bobcoins)");
+    }
+
+    @Test
     void printsTheEndOfAToolCallOnce() {
         render(update("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Read x\",\"status\":\"failed\"}"));
         render(update("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t\",\"status\":\"failed\"}"));

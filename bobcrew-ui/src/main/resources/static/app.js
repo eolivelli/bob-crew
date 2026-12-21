@@ -29,6 +29,7 @@ const state = {
   toolCalls: new Map(), // toolCallId -> card elements
   permissions: new Map(),
   streaming: null,      // {kind, body}: the message that chunks are appended to
+  liveUsage: null,      // the agent's latest usage report (nextLiveUsage), or null
   plan: null,           // the plan card of the current turn
   bellEnabled: readBellPreference(), // ring when the agent needs the user
   bellBaseline: null,   // the selected session's last event number before the page listened to it
@@ -324,6 +325,7 @@ function resetView() {
   state.workAfterTurn = false;
   $('transcript').replaceChildren();
   $('usage-text').hidden = true; // another session's figures
+  state.liveUsage = null;
   showWakeups([]);
 }
 
@@ -476,6 +478,8 @@ function cardText(card) {
 function render(event) {
   const data = event.data || {};
   state.eventTime = event.time || null;
+  const usage = nextLiveUsage(state.liveUsage, event);
+  if (usage !== state.liveUsage) showLiveUsage(usage);
   switch (event.type) {
     case 'user_prompt':
     case 'wakeup':
@@ -595,6 +599,9 @@ function renderUpdate(data) {
       break;
     case 'session_info_update':
       // the agent's own title and timestamp for the session (the title is a cut-off reply); not shown
+      break;
+    case 'usage_update':
+      // the Cost line shows it (render)
       break;
     default:
       // unknown kinds: pass through visibly rather than dropping them
@@ -891,6 +898,22 @@ $('clear-dialog').addEventListener('close', async () => {
     notify(e.message);
   }
 });
+
+// Bob's live usage reports (Bob Shell 2.2.0 and later) keep the Cost line current; the button still asks for the
+// whole session's (every task, from Bob's own records).
+function showLiveUsage(usage) {
+  state.liveUsage = usage;
+  const shown = $('usage-text');
+  if (!usage) {
+    shown.hidden = true;
+    return;
+  }
+  const session = currentSession();
+  shown.textContent = liveUsageText(usage, session && session.agentSettings);
+  shown.title = 'Live, as the agent reports it after each request to the model: the cost since the session started '
+    + '(or was last cleared) and the current task\'s context. Cost asks the agent for every task\'s.';
+  shown.hidden = false;
+}
 
 $('usage').addEventListener('click', async () => {
   if (!currentSession()) return;

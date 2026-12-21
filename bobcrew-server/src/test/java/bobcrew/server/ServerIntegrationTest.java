@@ -1076,6 +1076,16 @@ class ServerIntegrationTest {
         assertThat(usage.get("cost").asDouble()).isEqualTo(0.5);
         assertThat(usage.get("contextTokens").asLong()).isEqualTo(1000);
 
+        // an agent that reports usage as it goes (Bob Shell 2.2.0): its figures reach clients as they were sent
+        before = JSON.readTree(send("GET", "/sessions/" + id, null, alice).body()).get("lastSeq").asLong();
+        send("POST", "/sessions/" + id + "/prompt", JSON.writeValueAsString(Map.of("text", "usage")), alice);
+        JsonNode live = events(id, before, event -> event.get("type").asString().equals("turn_end")).stream()
+            .filter(event -> event.path("data").path("sessionUpdate").asString("").equals("usage_update"))
+            .findFirst().orElseThrow().get("data");
+        assertThat(live.get("used").asLong()).isEqualTo(2000);
+        assertThat(live.get("size").asLong()).isEqualTo(200000);
+        assertThat(live.get("cost").get("amount").asDouble()).isEqualTo(0.5);
+
         // nothing is recorded in the transcript
         long seq = JSON.readTree(send("GET", "/sessions/" + id, null, alice).body()).get("lastSeq").asLong();
         usage(id);

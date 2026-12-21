@@ -12,7 +12,7 @@ import org.springframework.util.unit.DataSize;
 public record BobCrewProperties(
         @DefaultValue("8") int maxSessions,
         @DefaultValue("4") int maxSessionsPerUser,
-        @DefaultValue("30s") Duration requestTimeout,
+        @DefaultValue("2m") Duration requestTimeout,
         @DefaultValue("0") Duration promptTimeout,
         @DefaultValue("2m") Duration permissionTimeout,
         @DefaultValue("12h") Duration idleTimeout,

@@ -252,7 +252,7 @@ class ProxyController {
         if (!stream) {
             // a restart or a resume starts an agent, and a resume clones the repository again
             forwarded.timeout(upload ? UPLOAD_TIMEOUT : create || filled == Filled.RESTART || filled == Filled.RESUME
-                    ? CREATE_TIMEOUT : Duration.ofSeconds(120));
+                    ? CREATE_TIMEOUT : Duration.ofMinutes(3)); // longer than the server's request timeout
         }
         for (String name : FORWARDED_REQUEST_HEADERS) {
             String value = request.getHeader(name);

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -40,6 +41,13 @@ final class ConsoleRenderer {
 
     private final Map<String, String> toolTitles = new HashMap<>();
     private final Set<String> ended = new HashSet<>();
+
+    /** From Bob's usage_update (Bob Shell 2.2.0 and later): cost of the tasks a compaction ended, then the current one's. */
+    private double earlierCost;
+    private double taskCost;
+    private long contextTokens;
+    private long contextWindow;
+    private boolean usageSeen;
 
     ConsoleRenderer(Consumer<String> out, boolean showThoughts, boolean showToolOutput) {
         this.out = out;
@@ -76,7 +84,7 @@ final class ConsoleRenderer {
                         : "answered" + (user.isEmpty() ? "" : " by " + user);
                 line(time, "permission: " + title + " -> " + how + " (" + data.path("optionId").asString("cancelled") + ")");
             }
-            case "turn_end" -> line(time, "== turn ended: " + data.path("stopReason").asString("?"));
+            case "turn_end" -> line(time, "== turn ended: " + data.path("stopReason").asString("?") + usage());
             case "status" -> {
                 String status = data.path("status").asString("");
                 if (!status.equals("RUNNING") && !status.equals("IDLE")) {
@@ -96,8 +104,16 @@ final class ConsoleRenderer {
                     + data.path("path").asString("?"));
             case "resumed" -> line(time, "session resumed (" + data.path("from").asString("?") + ")");
             case "compacting" -> line(time, "compacting the conversation");
-            case "compacted" -> line(time, "conversation compacted");
-            case "cleared" -> line(time, "session cleared" + (user.isEmpty() ? "" : " by " + user));
+            case "compacted" -> {
+                earlierCost += taskCost;
+                taskCost = 0;
+                line(time, "conversation compacted");
+            }
+            case "cleared" -> {
+                earlierCost = taskCost = 0;
+                usageSeen = false;
+                line(time, "session cleared" + (user.isEmpty() ? "" : " by " + user));
+            }
             case "shared", "secrets_refreshed", "user_profile_refreshed" -> line(time, type.replace('_', ' ')
                     + (user.isEmpty() ? "" : " by " + user));
             default -> {
@@ -139,6 +155,12 @@ final class ConsoleRenderer {
                     finished(time, id, status);
                 }
             }
+            case "usage_update" -> {
+                usageSeen = true;
+                taskCost = data.path("cost").path("amount").asDouble(0);
+                contextTokens = data.path("used").asLong(0);
+                contextWindow = data.path("size").asLong(0);
+            }
             case "plan" -> {
                 flush();
                 StringBuilder plan = new StringBuilder("plan:");
@@ -155,6 +177,18 @@ final class ConsoleRenderer {
                 // modes, commands, usage: nothing for the log
             }
         }
+    }
+
+    private String usage() {
+        if (!usageSeen) {
+            return "";
+        }
+        String text = String.format(Locale.ROOT, " (%.2f Bobcoins", earlierCost + taskCost);
+        if (contextWindow > 0) {
+            text += String.format(Locale.ROOT, ", context %dk / %dk", Math.round(contextTokens / 1000.0),
+                    Math.round(contextWindow / 1000.0));
+        }
+        return text + ")";
     }
 
     private void finished(String time, String id, String status) {

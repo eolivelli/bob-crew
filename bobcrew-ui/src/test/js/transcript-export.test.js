@@ -132,6 +132,19 @@ assert.strictEqual(ctx.usageText({ cost: 1.2345, contextTokens: 84321, contextWi
 assert.strictEqual(ctx.usageText({ cost: 12.36, contextTokens: 500, contextWindow: 270000, tasks: 3, tasksMissing: 1 }),
   '12.4 Bobcoins · context 500 / 270k (0%) · 1 of 3 tasks not counted');
 
+// live usage (Bob Shell 2.2.0): the latest report wins, a compaction carries the ended task's cost, a clear resets
+const usageUpdate = (used, size, amount) => ev(0, 'update', { sessionUpdate: 'usage_update', used, size, cost: { amount, currency: 'XXX' } });
+let live = ctx.nextLiveUsage(null, ev(0, 'turn_end', {}));
+assert.strictEqual(live, null);
+live = ctx.nextLiveUsage(live, usageUpdate(1000, 200000, 0.5));
+live = ctx.nextLiveUsage(live, usageUpdate(84321, 200000, 1.25));
+assert.strictEqual(ctx.liveUsageText(live, { maxCost: 5, contextWindow: 270000 }),
+  '1.25 Bobcoins · context 84k / 200k (42%) · limit 5 per task');
+live = ctx.nextLiveUsage(live, ev(0, 'compacted', {}));
+live = ctx.nextLiveUsage(live, usageUpdate(3000, 0, 0.25));
+assert.strictEqual(ctx.liveUsageText(live, { contextWindow: 270000 }), '1.50 Bobcoins · context 3k / 270k (1%)');
+assert.strictEqual(ctx.nextLiveUsage(live, ev(0, 'cleared', {})), null);
+
 // a compaction says who asked for it, with their instructions, then that the agent goes on from the summary
 assert.strictEqual(ctx.compactingText({ user: 'alice', data: { instructions: 'keep the tests' } }),
   'alice asked to compact the conversation; the agent writes a summary (instructions: keep the tests)');

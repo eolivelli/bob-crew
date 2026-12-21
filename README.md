@@ -162,7 +162,7 @@ export BOBCREW_DEFAULT_IMAGE=bobcrew-fake-agent:test
 export BOBCREW_AGENT_COMMAND=java,-jar,/opt/fake-agent.jar
 ```
 
-The fake agent reacts to words in the prompt: `tool` (asks permission), `plan`, `slow` (runs until
+The fake agent reacts to words in the prompt: `tool` (asks permission), `plan`, `usage` (a live `usage_update`, as Bob Shell 2.2.0 sends), `slow` (runs until
 stopped), `background` (ends the turn, then keeps sending text until stopped), `crash`, `whoami` (its
 user, uid and directory), `showenv NAME` (an environment variable),
 `shell: COMMAND` (runs the rest of that line with `sh -c`, as the tests run `bobcrew-wakeup`),
@@ -521,11 +521,18 @@ summary is stopped or fails, the conversation goes on as before. The summary wai
 your next prompt, so archiving the session in between loses it.
 
 **Cost** in a session's header asks the agent what the session has cost so far, in Bobcoins, and how full its
-context is: "1.24 Bobcoins · context 84k / 270k (31%)". Bob sends no usage figures over ACP, so the server asks
-for its task export (`_bob/task/export`, which carries the task's costs), only when you click: an export carries
-the whole conversation. The cost adds up every Bob task the session has had (a compaction or a clear starts a new
+context is: "1.24 Bobcoins · context 84k / 270k (31%)". The server asks for Bob's task export
+(`_bob/task/export`, which carries the task's costs), only when you click: an export carries the whole
+conversation. The cost adds up every Bob task the session has had (a compaction or a clear starts a new
 one); the context is the current task's, as of its last request to the model. The window is the session's
 setting: ACP does not say which model a turn uses, and Bob's models (`premium-shell`) have 270000 tokens.
+
+Bob Shell 2.2.0 and later also report usage as they go (`usage_update`, after each request to the model), and the
+same line then stays current by itself: the cost since the session started or was last cleared (the page carries
+a compacted task's cost over), and the context out of the window Bob reports (the session's setting when it reports
+none). It is worked out from the session's events, so it is there when you open the session again; Cost still asks
+for Bob's own records of every task. In [CI mode](#ci-mode-one-session-for-a-ci-job) each turn's end line carries
+the same figures.
 
 Under **Options** when creating a session, **Cost limit** sets Bob's `session.maxCost`: the most one Bob task may
 cost, in Bobcoins; empty means no limit, the default. Bob checks it before each turn, so the turn that crosses it
@@ -759,7 +766,9 @@ Set as environment variables, or as the Spring properties in
 | `BOBCREW_PERMISSIONS_AUTO_APPROVE` | `false` | Approve every permission request at once ("always allow", else "allow once"), recorded as automatic. For unattended runs only ([CI mode](#ci-mode-one-session-for-a-ci-job) sets it) |
 | `BOBCREW_ALLOWED_MOUNTS` | none | Host directories, comma separated, that sessions may mount read-only as `inputs` (at `/opt/inputs/<name>`), relabelled for SELinux; system and home directories are refused |
 
-Further properties: `bobcrew.max-sessions` (8), `bobcrew.request-timeout` (30s),
+Further properties: `bobcrew.max-sessions` (8), `bobcrew.request-timeout` (`BOBCREW_REQUEST_TIMEOUT`, 2m: how
+long the agent may take to start a session or answer other short requests; Bob's waits for its gateway, which at
+times takes a minute),
 `bobcrew.prompt-timeout` (`BOBCREW_PROMPT_TIMEOUT`; none by default: a turn lasts until it ends or someone
 stops it; when set and passed, the agent is asked to stop and the session says so), `bobcrew.permission-timeout` (2m), `bobcrew.idle-timeout` (12h),
 `bobcrew.event-buffer-size` (5000), and per container `bobcrew.docker.user` (`1000:1000`, never root),
@@ -955,8 +964,7 @@ agent containers), stateless coordinators and a small metadata store; `SessionMa
 for that. Also not done yet: renewing GitHub tokens without a person (a GitHub App whose
 8-hour user tokens the UI would refresh and send to its sessions), cloning over ssh, re-cloning after a wipe,
 resuming the sessions of a server that restarted, workspaces that outlive their
-session or are shared between sessions, pulling images, live usage figures (Bob Shell 2.1.0 sends no
-`usage_update`, so the cost is asked for on demand), team budgets (Bob's gateway has them, outside ACP), per-session network policies, metrics history,
+session or are shared between sessions, pulling images, team budgets (Bob's gateway has them, outside ACP), per-session network policies, metrics history,
 capabilities without a privileged container (with a runtime such as Sysbox), a UI shared by many users (each
 runs their own), Keycloak with PostgreSQL in the scripts.
 

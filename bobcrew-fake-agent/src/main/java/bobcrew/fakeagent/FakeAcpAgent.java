@@ -30,6 +30,8 @@ import tools.jackson.databind.node.ObjectNode;
  * <ul>
  * <li>{@code tool}: announce a tool call and ask permission before "running" it</li>
  * <li>{@code plan}: send a plan update</li>
+ * <li>{@code usage}: send a {@code usage_update}, as Bob Shell 2.2.0 does after each request to the model: the task's
+ * cost and context as its export reports them, out of a 200000-token window</li>
  * <li>{@code slow}: stream chunks for up to 60 seconds, until cancelled</li>
  * <li>{@code background}: end the turn at once, then keep streaming chunks for up to 60 seconds, until a
  * {@code session/cancel} arrives (as Bob does when work it started outlives the turn)</li>
@@ -44,6 +46,12 @@ import tools.jackson.databind.node.ObjectNode;
  * <li>{@code forget}: delete this session's task, so that it can no longer be resumed</li>
  * <li>anything else: think, then echo the prompt back word by word</li>
  * </ul>
+ *
+ * <p>With {@code FAKE_AGENT_NATIVE_COMPACT=true} in its environment it compacts as Bob Shell 2.2.0 does: it lists a
+ * {@code compact} command ({@code available_commands_update}, after {@code session/new}), and a prompt
+ * {@code /compact [instructions]} replaces the task's prompts with one line, {@code compacted: } and those prompts
+ * (and the instructions), sending nothing and ending the turn; on an empty task it answers {@code -32600}
+ * "Nothing to compact".
  *
  * <p>A prompt starting with {@value #COMPACTION} (bob-crew's compaction) is not read for keywords and not kept in the
  * task: the answer is a summary, {@code "Summary: "} and the task's prompts, or, if the user's instructions say
@@ -63,6 +71,18 @@ public final class FakeAcpAgent {
 
     /** How bob-crew's compaction prompt starts. */
     static final String COMPACTION = "The conversation is about to be compacted";
+
+    private static final boolean NATIVE_COMPACT = "true".equals(System.getenv("FAKE_AGENT_NATIVE_COMPACT"));
+
+    /** A prompt's error answer with its own code. */
+    private static final class RequestError extends Exception {
+        final int code;
+
+        RequestError(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
 
     private final PrintStream out;
     private final AtomicLong nextRequestId = new AtomicLong(1000);
@@ -133,6 +153,14 @@ public final class FakeAcpAgent {
                 ObjectNode result = openSession(sessionId);
                 result.put("sessionId", sessionId);
                 respond(id, result);
+                if (NATIVE_COMPACT) {
+                    ObjectNode commands = JSON.createObjectNode();
+                    commands.put("sessionUpdate", "available_commands_update");
+                    ObjectNode compact = commands.putArray("availableCommands").addObject();
+                    compact.put("name", "compact");
+                    compact.put("description", "Compact the context window");
+                    sendUpdate(sessionId, commands);
+                }
             }
             case "session/resume" -> {
                 String sessionId = params.path("sessionId").asString("");
@@ -193,6 +221,8 @@ public final class FakeAcpAgent {
             case "session/prompt" -> Thread.ofPlatform().name("fake-prompt").start(() -> {
                 try {
                     respond(id, prompt(params));
+                } catch (RequestError e) {
+                    respondError(id, e.code, e.getMessage());
                 } catch (Exception e) {
                     respondError(id, -32603, String.valueOf(e));
                 }
@@ -271,6 +301,16 @@ public final class FakeAcpAgent {
         if (prompt.startsWith(COMPACTION)) {
             return summarize(sessionId, prompt, stop);
         }
+        if (NATIVE_COMPACT && (prompt.equals("/compact") || prompt.startsWith("/compact "))) {
+            List<String> prompts = isTaskId(sessionId) ? loadTask(sessionId) : List.of();
+            if (prompts.isEmpty()) {
+                throw new RequestError(-32600, "Invalid request: Nothing to compact");
+            }
+            String instructions = prompt.substring("/compact".length()).strip();
+            saveTask(sessionId, List.of("compacted: " + String.join(" | ", prompts)
+                    + (instructions.isEmpty() ? "" : " (" + instructions + ")")));
+            return stopReason("end_turn");
+        }
         chunk(sessionId, "agent_thought_chunk", "Thinking about: " + prompt);
 
         if (isTaskId(sessionId) && Files.isRegularFile(taskFile(sessionId))) {
@@ -326,6 +366,17 @@ public final class FakeAcpAgent {
             ObjectNode update = JSON.createObjectNode();
             update.put("sessionUpdate", "fake_future_update");
             update.put("detail", "something new");
+            sendUpdate(sessionId, update);
+        }
+        if (lower.contains("usage")) {
+            int prompts = isTaskId(sessionId) && Files.isRegularFile(taskFile(sessionId)) ? loadTask(sessionId).size() : 1;
+            ObjectNode update = JSON.createObjectNode();
+            update.put("sessionUpdate", "usage_update");
+            update.put("used", 1000L * prompts);
+            update.put("size", 200000L);
+            ObjectNode cost = update.putObject("cost");
+            cost.put("amount", 0.25 * prompts);
+            cost.put("currency", "XXX");
             sendUpdate(sessionId, update);
         }
         if (lower.contains("plan")) {

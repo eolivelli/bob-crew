@@ -219,6 +219,33 @@ function usageText(usage) {
   return text;
 }
 
+// Bob Shell 2.2.0 and later report usage after each request to the model (usage_update): the cost of the current
+// Bob task and how full its context is. A compaction starts a new task, so the cost of the one it ended is carried
+// on; a clear starts the count again, as it starts the transcript again. null until the agent has reported any.
+function nextLiveUsage(usage, event) {
+  const data = event.data || {};
+  if (event.type === 'cleared') return null;
+  if (event.type === 'compacted' && usage) return { ...usage, earlier: usage.earlier + usage.task, task: 0 };
+  if (event.type !== 'update' || data.sessionUpdate !== 'usage_update') return usage;
+  return {
+    earlier: usage ? usage.earlier : 0,
+    task: Number((data.cost && data.cost.amount) || 0),
+    contextTokens: Number(data.used || 0),
+    contextWindow: Number(data.size || 0),
+  };
+}
+
+// The live figures as the Cost line shows them; settings are the session's agentSettings (maxCost, and the
+// context window to measure against when the agent reports none).
+function liveUsageText(usage, settings) {
+  return usageText({
+    cost: usage.earlier + usage.task,
+    contextTokens: usage.contextTokens,
+    contextWindow: usage.contextWindow || (settings && settings.contextWindow) || 0,
+    maxCost: settings && settings.maxCost,
+  });
+}
+
 // The one-line description of a shared event: who the session's owner (or an admin) now shares it with.
 function sharedEventText(event) {
   const users = (event.data && Array.isArray(event.data.users)) ? event.data.users : [];
