@@ -43,7 +43,8 @@ class SessionController {
      */
     record CreateRequest(String title, String image, Map<String, String> env, Map<String, String> secrets,
             RepositoryRequest repository, List<String> capabilities, ResourcesRequest resources,
-            List<ProfileFile> userProfile, String apiKey, Double maxCost, Long contextWindow) {
+            List<ProfileFile> userProfile, String apiKey, Double maxCost, Long contextWindow,
+            List<Inputs.Request> inputs) {
 
         @Override
         public String toString() {
@@ -52,7 +53,7 @@ class SessionController {
                     + ", repository=" + repository + ", capabilities=" + capabilities + ", resources=" + resources
                     + ", userProfile=" + (userProfile == null ? "[]" : userProfile.stream().map(ProfileFile::path).toList())
                     + ", apiKey=" + (apiKey == null || apiKey.isBlank() ? "<none>" : "<set>") + ", maxCost=" + maxCost
-                    + ", contextWindow=" + contextWindow + "]";
+                    + ", contextWindow=" + contextWindow + ", inputs=" + inputs + "]";
         }
     }
 
@@ -154,7 +155,7 @@ class SessionController {
         AgentSettings agentSettings = AgentSettings.of(request.maxCost(), request.contextWindow(), properties);
         return sessions.create(caller, title, request.image(), request.env(), request.secrets(),
                 request.userProfile(), repository, request.capabilities(), resources, agentSettings,
-                request.apiKey()).info();
+                request.apiKey(), request.inputs()).info();
     }
 
     @GetMapping("/sessions/{id}")

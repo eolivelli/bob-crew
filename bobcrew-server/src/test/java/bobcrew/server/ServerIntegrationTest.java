@@ -853,6 +853,15 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void mountsNoHostDirectoryUnlessTheServerAllowsIt() throws Exception {
+        HttpResponse<String> response = send("POST", "/sessions", JSON.writeValueAsString(
+                Map.of("inputs", List.of(Map.of("name", "data", "source", directory.toString())))), alice);
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.body()).contains("mounts no host directories");
+        assertThat(createSession(null).get("inputs")).isEmpty();
+    }
+
+    @Test
     void appliesTheResourcesASessionAsksForWithinTheServersCaps() throws Exception {
         JsonNode session = create(Map.of("resources", Map.of("memory", "256MB", "cpus", 0.5)));
         assertThat(session.get("resources").get("memoryBytes").asLong()).isEqualTo(256L * 1024 * 1024);

@@ -35,6 +35,11 @@ bobcrew:
   context-window: ${BOBCREW_CONTEXT_WINDOW:270000}
   # How long a permission request waits for an answer before it is rejected
   permission-timeout: 2m
+  permissions:
+    # Answer every permission request at once with the agent's "always allow" option ("allow once" if it offers no
+    # other), recorded as an automatic answer. For unattended runs only (CI mode sets it): the agent then runs every
+    # command it wants to, with the session's secrets.
+    auto-approve: ${BOBCREW_PERMISSIONS_AUTO_APPROVE:false}
   # Sessions with no activity for this long are closed; 0 disables the check
   idle-timeout: 12h
   # How many events each session keeps for clients that connect or reconnect
@@ -104,6 +109,11 @@ bobcrew:
     # Limits on the environment variables a client may pass to a session
     max-env-vars: 32
     max-env-value-length: 32768
+    # Host directories (comma separated) whose contents sessions may mount read-only at /opt/inputs/<name>
+    # ("inputs" when a session is created). None by default: containers get no host directories. Each one is
+    # relabelled for SELinux (shared, like docker -v ...:z), which changes the host files' labels for good, so system
+    # directories, /home and the server user's home directory themselves are refused.
+    allowed-mounts: ${BOBCREW_ALLOWED_MOUNTS:}
   git:
     # How long cloning a session's repository (shallow, one branch) may take; session creation waits for it
     clone-timeout: 10m

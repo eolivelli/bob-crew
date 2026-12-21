@@ -29,7 +29,18 @@ public record BobCrewProperties(
         @DefaultValue Auth auth,
         @DefaultValue Limits limits,
         @DefaultValue Archive archive,
-        @DefaultValue Wakeups wakeups) {
+        @DefaultValue Wakeups wakeups,
+        @DefaultValue Permissions permissions) {
+
+    /**
+     * How permission requests are answered when no user is there to answer them.
+     *
+     * @param autoApprove answer every request at once with the agent's "always allow" option (its "allow once" if it
+     * offers no other), for unattended runs (CI mode); off by default, when requests wait for a user and the timeout
+     * rejects them
+     */
+    public record Permissions(@DefaultValue("false") boolean autoApprove) {
+    }
 
     /**
      * Wake-ups: new turns the agent asks for from inside its container ({@code bobcrew-wakeup}), since nothing else
@@ -85,7 +96,9 @@ public record BobCrewProperties(
             @DefaultValue("5s") Duration stopTimeout,
             @DefaultValue("32") int maxEnvVars,
             @DefaultValue("32768") int maxEnvValueLength,
-            @DefaultValue("bobcrew/*") List<String> allowedImages) {
+            @DefaultValue("bobcrew/*") List<String> allowedImages,
+            /* host directories that sessions may mount read-only ({@link Inputs}); none by default */
+            List<String> allowedMounts) {
     }
 
     /** Cloning a repository into a new session's workspace. */

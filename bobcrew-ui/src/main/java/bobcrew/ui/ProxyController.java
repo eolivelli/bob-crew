@@ -47,6 +47,9 @@ import tools.jackson.databind.node.ObjectNode;
  * was created with (the server knows their names; nobody remembers the role). That is how a token that expired is
  * replaced in a running session.
  *
+ * <p>In CI mode ({@link CiMode}) only the launcher (the job's token) creates the session, and this app adds the job's
+ * read-only {@code inputs}; the browser can never name inputs, in CI mode or not.
+ *
  * <p>Request bodies are read whole (up to {@link #MAX_BODY}) before forwarding, except file uploads
  * ({@code PUT .../sessions/{id}/files}), which are streamed: the server enforces their size limit.
  */
@@ -113,9 +116,13 @@ class ProxyController {
 
     private final UserProfileStore userProfile;
 
+    private final CiMode ci;
+
     private final JsonMapper json = JsonMapper.builder().build();
 
-    ProxyController(ServerRegistry registry, RoleRegistry roles, SecretStore secrets, OidcLogin login, UserProfileStore userProfile) {
+    ProxyController(ServerRegistry registry, RoleRegistry roles, SecretStore secrets, OidcLogin login,
+            UserProfileStore userProfile, CiMode ci) {
+        this.ci = ci;
         this.registry = registry;
         this.roles = roles;
         this.secrets = secrets;
@@ -194,6 +201,10 @@ class ProxyController {
 
         boolean upload = request.getMethod().equals("PUT") && UPLOAD_PATH.matcher(forwardedPath).matches();
         boolean create = request.getMethod().equals("POST") && forwardedPath.equals("/api/sessions");
+        if (create && ci.enabled() && !CiMode.fromLauncher(request)) {
+            sendError(response, HttpServletResponse.SC_FORBIDDEN, "In CI mode the CI job starts the session");
+            return;
+        }
         Filled filled = request.getMethod().equals("PUT") && SECRETS_PATH.matcher(forwardedPath).matches() ? Filled.REFRESH
                 : request.getMethod().equals("POST") && RESTART_PATH.matcher(forwardedPath).matches() ? Filled.RESTART
                 : request.getMethod().equals("POST") && RESUME_PATH.matcher(forwardedPath).matches() ? Filled.RESUME
@@ -336,10 +347,16 @@ class ProxyController {
             return Optional.empty();
         }
         if (request.has("image") || request.has("env") || request.has("secrets") || request.has("userProfile")
-                || request.has("apiKey")) {
-            sendError(response, HttpServletResponse.SC_BAD_REQUEST,
-                    "The image, secrets, API key and userProfile of a session come from its role or configuration");
+                || request.has("apiKey") || request.has("inputs")) {
+            sendError(response, HttpServletResponse.SC_BAD_REQUEST, "The image, secrets, API key, userProfile and "
+                    + "inputs of a session come from its role or configuration");
             return Optional.empty();
+        }
+        if (!ci.inputs().isEmpty()) {
+            ArrayNode inputs = request.putArray("inputs");
+            for (CiMode.Input input : ci.inputs()) {
+                inputs.addObject().put("name", input.name()).put("source", input.source());
+            }
         }
         Map<String, String> available;
         try {

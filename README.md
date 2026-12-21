@@ -40,11 +40,13 @@ Users can upload files into a session's workspace, and a role can have a git rep
 when the session starts. Each user can bring their own [Bob API key](#api-keys) instead of sharing the
 server's. A closed session can be [archived](#archiving-a-session) on the server, to read, export or
 [resume](#resuming-a-session) later, and a session whose agent crashed can be restarted where it stopped.
+A CI job can run one session by itself, with [CI mode](#ci-mode-one-session-for-a-ci-job).
 
 | Module | What it is |
 |---|---|
 | `bobcrew-server` | The service. Starts the agent containers, exposes the API over TLS, checks a JWT (from Keycloak, or made with `issue-token`) on every request. |
 | `bobcrew-ui` | A small app for your laptop. Serves the web pages on `127.0.0.1`, logs you in with Keycloak, and forwards API calls with your token. |
+| `bobcrew-ci` | [CI mode](#ci-mode-one-session-for-a-ci-job): `bobcrew-ci`, which runs one session for a CI job with a server and a UI of its own, and prints the session on standard output. |
 | `bobcrew-fake-agent` | A scripted ACP agent, for tests and for trying things without a Bob API key. |
 | `bobcrew-test-support` | For tests only: a real Keycloak in Docker with the project's realm. |
 | `keycloak/` | The Keycloak realm, `bobcrew-realm.json`: roles, the UI's client, the user attributes for limits. |
@@ -63,6 +65,9 @@ tests, which run a real Keycloak with the project's realm. Neither Bob nor an AP
 ```
 mvn install
 ```
+
+This also builds CI mode's distribution, `bobcrew-ci/target/bobcrew-ci-<version>.tar.gz`, and runs its end-to-end
+test (`CiLauncherIT`, after packaging), which uses the test image the server's tests build.
 
 With `BOBCREW_REQUIRE_DOCKER=true`, a missing Docker daemon fails the tests instead of skipping them. GitHub
 Actions runs the whole build on
@@ -626,6 +631,92 @@ With Keycloak, a user's attributes `bobcrew_max_memory` and `bobcrew_max_cpus` r
 are never above the server's ceilings, `BOBCREW_CEILING_MEMORY` and `BOBCREW_CEILING_CPUS` (by default the Docker
 host's memory and CPUs). A default above a user's cap is lowered to it.
 
+## CI mode: one session for a CI job
+
+`bobcrew-ci` runs one session from a CI job (Jenkins, say), without a bob-crew server of its own to manage. It
+starts a server and a UI for the job, creates the session, sends it the prompt, prints everything the session does
+on standard output (so the job's console shows it), and ends when the agent is done, with an exit code that says how
+it went. Meanwhile people can follow the session, and talk to the agent, in the UI, from their own browser.
+
+```
+Jenkins job
+  └─ bobcrew-ci (prints the session, sets the exit code)
+       ├─ bobcrew-server   HTTPS on 127.0.0.1 only, one session, permission requests approved automatically
+       ├─ bobcrew-ui       HTTPS on --ui-address/--ui-port, for whoever has the job's UI token
+       └─ container: bob acp (the image must already be on the machine)
+```
+
+Unpack `bobcrew-ci-<version>.tar.gz` on the CI machine (Java 21 and Docker, with the session's image loaded, for
+example with `scripts/push-images.sh`), and run `bin/bobcrew-ci`:
+
+```
+bobcrew-ci --config-dir /var/lib/jenkins/bobcrew \
+           --prompt-file task.md --role developer \
+           --repository https://github.com/org/repo --branch main \
+           --input fixtures=$WORKSPACE/fixtures \
+           --ui-host ci-agent-7.example.com --timeout 2h --output-dir $WORKSPACE/bobcrew
+```
+
+- **`--config-dir`** has what `~/.bobcrew` has for the UI: `secrets.json` (mode 600; its `BOB_API_KEY` is the
+  session's API key), `user-profile/` and `roles/`. With `--role`, the role gives the image, the secrets and the
+  repository. Without one, `--image` names the image (or the server's default), and **every** secret of
+  `secrets.json` is given to the session.
+- **`--input NAME=DIR`** (repeatable) mounts a host directory read-only at `/opt/inputs/NAME`, and the agent's first
+  prompt lists the inputs. Docker relabels the directory for SELinux (`:z`, shared), so containers may read it on
+  Fedora or RHEL. That changes the labels of its files on the host for good, so give a directory of its own, never
+  a system directory or a home directory: the server refuses those. The agent runs as uid 1000 in its container,
+  so the files must be readable by that uid (or by everyone).
+- **The UI** is the one way in from other machines, always over HTTPS: `--ui-tls-cert` and `--ui-tls-key` (PEM),
+  or else a self-signed certificate for `--ui-host` (by default this machine's name), whose SHA-256 fingerprint is
+  printed and which is kept in `OUTPUT_DIR/ui-cert.pem`, so that people can check it against what their browser
+  shows. It answers only to `--ui-host` and the loopback names, and asks for the job's **UI token**:
+  `$BOBCREW_CI_UI_TOKEN` (at least 32 characters; a Jenkins credential is the way to give it), or else a random one
+  written to `OUTPUT_DIR/ui-token` (mode 600). The token is never printed. `https://HOST:PORT/ci-login.html#token=...`
+  logs a browser in at once (the part after `#` does not leave the browser). Logging in gives a cookie
+  (`Secure`, `HttpOnly`, `SameSite=Strict`) that lasts as long as the job; in the UI, the session opens by itself,
+  and Close ends the job.
+- **Permission requests** are approved at once, with the agent's "always allow" option ("allow once" when it offers
+  no other), and recorded as such (`permission_resolved` with `data.auto`): the agent runs every command it wants
+  to, with the session's secrets. Give a CI job only the secrets it needs.
+- **The job ends** when the agent's turn has ended, the session is idle and no [wake-up](#wake-ups-coming-back-to-something-later)
+  is pending (a wake-up is the agent's way of coming back later, so the job waits for it); or when the session
+  fails, someone closes it, or `--timeout` passes (the agent is then stopped). `--linger 15m` keeps the UI up that
+  long after the agent is done, for people to look at the result or send more prompts (a new prompt starts the
+  wait again).
+- **Exit codes**: `0` the agent ended its turn (`end_turn`), `1` the session failed or its last turn ended
+  otherwise, `2` the agent refused (Bob's cost limit), `3` `--timeout` passed, `4` bad options or setup, `130`
+  interrupted (Jenkins' Abort): the agent is stopped and the session archived first.
+- **Output** (`--output-dir`, default `./bobcrew-ci-output`): `logs/server.log` and `logs/ui.log`,
+  `events.ndjson` (every event, one JSON object per line), `archive/<session id>/` (the session's
+  [archive](#archiving-a-session): details, events and Bob's own export, which a bob-crew server can resume), and
+  `ui-token` and `ui-cert.pem` when the launcher made them. Key material (the server's certificate, its JWT secret
+  and token) lives in a temporary directory, mode 700, deleted at the end.
+- Thoughts and tool output stay out of the console unless `--show-thoughts` and `--show-tool-output` say otherwise.
+  `--server-property name=value` passes any other server setting (`bobcrew.docker.memory-limit=16GB`, say).
+
+A Jenkins pipeline stage:
+
+```groovy
+stage('Bob') {
+  steps {
+    withCredentials([string(credentialsId: 'bobcrew-ui-token', variable: 'BOBCREW_CI_UI_TOKEN')]) {
+      sh '''
+        /opt/bobcrew-ci/bin/bobcrew-ci --config-dir /var/lib/jenkins/bobcrew \
+          --prompt-file ci/bob-task.md --role developer --ui-host "$NODE_NAME.example.com" \
+          --input build=$WORKSPACE/target --timeout 2h --output-dir "$WORKSPACE/bobcrew"
+      '''
+    }
+  }
+  post {
+    always { archiveArtifacts artifacts: 'bobcrew/events.ndjson, bobcrew/logs/**, bobcrew/archive/**', allowEmptyArchive: true }
+  }
+}
+```
+
+Each run's containers carry an instance id of their own (`ci-<random>`): a launcher killed with `kill -9` leaves
+its server, UI and container running, which Jenkins' process tree killer usually ends; a container left over can
+be found by its `bobcrew.managed=true` label. Inputs need the Docker daemon on the same machine as the launcher.
+
 ## Server configuration
 
 Set as environment variables, or as the Spring properties in
@@ -662,6 +753,8 @@ Set as environment variables, or as the Spring properties in
 | `BOBCREW_PIDS_LIMIT` | `4096` | Most processes per container (`0`: no limit) |
 | `BOBCREW_ARCHIVE_DIR` | `archive` | Where [archived sessions](#archiving-a-session) are kept, relative to the server's working directory |
 | `BOBCREW_MAX_ARCHIVES_PER_USER` | `100` | Most archived sessions one user may keep (`0`: no limit) |
+| `BOBCREW_PERMISSIONS_AUTO_APPROVE` | `false` | Approve every permission request at once ("always allow", else "allow once"), recorded as automatic. For unattended runs only ([CI mode](#ci-mode-one-session-for-a-ci-job) sets it) |
+| `BOBCREW_ALLOWED_MOUNTS` | none | Host directories, comma separated, that sessions may mount read-only as `inputs` (at `/opt/inputs/<name>`), relabelled for SELinux; system and home directories are refused |
 
 Further properties: `bobcrew.max-sessions` (8), `bobcrew.request-timeout` (30s),
 `bobcrew.prompt-timeout` (`BOBCREW_PROMPT_TIMEOUT`; none by default: a turn lasts until it ends or someone
@@ -677,14 +770,16 @@ stops it; when set and passed, the agent is asked to stop and the session says s
 `bobcrew.instance=<instance id>`, `bobcrew.session` and `bobcrew.owner`. When the server starts, and when
 it stops, it removes every container with its instance id, so a server killed with `kill -9` leaves
 nothing behind once restarted. The containers get Docker's init process, no capabilities,
-`no-new-privileges`, the resource limits that apply, and no mounts. Sessions with capabilities are the
-exception, described above; their containers also carry `bobcrew.capabilities`.
+`no-new-privileges`, the resource limits that apply, and no mounts but the read-only inputs a server allows
+(`BOBCREW_ALLOWED_MOUNTS`, none by default). Sessions with capabilities are the exception, described above; their
+containers also carry `bobcrew.capabilities`, and can have no inputs.
 
 Notes on Bob:
 
 - `--trust` is on by default because Bob refuses to create a session in a workspace it does not
   trust. `--auto-approve` is deliberately not on: tool calls ask for permission in the UI, and a
-  request nobody answers within the permission timeout is rejected.
+  request nobody answers within the permission timeout is rejected, unless `BOBCREW_PERMISSIONS_AUTO_APPROVE`
+  (CI mode) has the server approve them itself.
 - Without an API key (the session's own or the server's) Bob answers "Authentication required" and the
   session is not created.
 - The container's environment is the image's, plus the API key, `BOBCREW_SESSION_ID`, `BOBCREW_SECRETS_DIR`
@@ -726,6 +821,12 @@ Notes on Bob:
   `iptables -I DOCKER-USER -i br-$(docker network inspect -f '{{.Id}}' bobcrew | cut -c1-12) -d 169.254.169.254 -j DROP`,
   and the same for private address ranges the sessions have no business reaching. Sessions with [capabilities](#capabilities-docker-and-virtual-machines), off by default, give
   this up: their users can become root on the server.
+- **Inputs**: the one kind of host directory a container can get, and only under `BOBCREW_ALLOWED_MOUNTS` (none by
+  default; CI mode's `--input`): always read-only, compared after symbolic links are resolved (a link out of an
+  allowed directory is refused), never for sessions with capabilities (root in a privileged container could mount
+  them again read-write). Their host paths are not in the session's details or events, only their names and
+  `/opt/inputs/<name>`. They are relabelled for SELinux (`:z`), so system directories, `/home`, the server user's
+  home and directories containing them are refused as allowed ones.
 - **Images**: never pulled, and limited to `BOBCREW_ALLOWED_IMAGES` (by default `bobcrew/*`, plus the default
   image). The server checks this itself, since anyone with a token can call the API without the UI's roles: a
   client naming an image not on the list gets 403, one that is on it but not on the Docker host gets 400.
@@ -776,7 +877,12 @@ Notes on Bob:
   Keycloak sending the browser back to `/login/callback`, which only completes a login this UI started, once
   (`state`, PKCE). It is a public client: anyone who can use the machine's loopback interface while the user
   is logged in acts as them, as with a token file. It warns at startup if a token file can be read by other
-  users of the machine.
+  users of the machine, and refuses to listen anywhere but the loopback interface outside CI mode.
+- **CI mode's UI** is the exception: it listens where `bobcrew-ci` says, over HTTPS only (it refuses to start
+  without), answers only to the job's host name and the loopback names, and every request but the login page needs
+  the job's login cookie or its token (`Authorization: Bearer`, the launcher's way in); the checks on origins and
+  `X-BobCrew` stay. Only the launcher (the token) creates the session, and the UI adds the job's inputs itself.
+  Anyone with the token acts as the job, whose agent runs with auto-approved permissions and the job's secrets.
 
 ## API
 
@@ -787,8 +893,9 @@ Keycloak user without the access role.
 |---|---|
 | `GET /me` | The token's user (`user`), whether they are an admin (`admin`), where the token is from (`issuer`: `oidc` or `token`), the capabilities their sessions may ask for (`capabilities`), how many sessions they may have open (`maxSessions`; 0 for no limit of their own) and their caps on resources (`maxMemoryBytes`, `maxCpus`; null for none) |
 | `GET /sessions` | The sessions the caller may use: their own, those shared with them (all of them for an admin) |
-| `POST /sessions` `{"title": "...", "image": "...", "env": {"NAME": "value"}, "secrets": {"NAME": "value"}, "repository": {"url": "https://...", "branch": "main"}, "capabilities": ["docker"], "resources": {"memory": "8GB", "cpus": 2}, "userProfile": [{"path": ".gitconfig", "contentBase64": "...", "executable": false}], "apiKey": "...", "maxCost": 5, "contextWindow": 270000}` | Creates a session and starts its agent in a new container, after cloning `repository` (shallow; `branch` optional) into `/opt/workspace/<name>`; all fields optional (`image` defaults to the server's default image). `maxCost` is Bob's cost limit per task in Bobcoins (none, or 0: no limit), `contextWindow` what `usage` measures against (1000 to 10000000; default `bobcrew.context-window`); the session's details show both as `agentSettings`. `secrets` become files in `/run/bobcrew/secrets`, `env` environment variables, `apiKey` the Bob API key of this session's agent in place of the server's ([API keys](#api-keys)), `userProfile` files under `/home/bob` ([User profile files](#user-profile-files)). 400 if the image is not on the server, a variable, secret or user profile file is refused, or the repository is refused or cannot be cloned, a capability is unknown or a resource request is invalid or above the user's cap; 403 for a capability the user may not use |
-| `GET /sessions/{id}` | One session: `id`, `owner`, `sharedWith`, `title`, `image`, `containerId`, `secrets` (names), `ownApiKey` (whether it runs with a key of its own rather than the server's), `repository` (`url`, `branch`, `directory`, or null), `capabilities`, `resources` (`memoryBytes`, `cpus`; null for no limit), `status`, `agent`, `currentMode`, `modes`, `createdAt`, `updatedAt`, `lastSeq` |
+| `POST /sessions` `{"title": "...", "image": "...", "env": {"NAME": "value"}, "secrets": {"NAME": "value"}, "repository": {"url": "https://...", "branch": "main"}, "capabilities": ["docker"], "resources": {"memory": "8GB", "cpus": 2}, "userProfile": [{"path": ".gitconfig", "contentBase64": "...", "executable": false}], "apiKey": "...", "maxCost": 5, "contextWindow": 270000, "inputs": [{"name": "data", "source": "/srv/ci/data"}]}` | Creates a session and starts its agent in a new container, after cloning `repository` (shallow; `branch` optional) into `/opt/workspace/<name>`; all fields optional (`image` defaults to the server's default image). `maxCost` is Bob's cost limit per task in Bobcoins (none, or 0: no limit), `contextWindow` what `usage` measures against (1000 to 10000000; default `bobcrew.context-window`); the session's details show both as `agentSettings`. `secrets` become files in `/run/bobcrew/secrets`, `env` environment variables, `apiKey` the Bob API key of this session's agent in place of the server's ([API keys](#api-keys)), `userProfile` files under `/home/bob` ([User profile files](#user-profile-files)), `inputs` host directories
+mounted read-only at `/opt/inputs/<name>` (only under `BOBCREW_ALLOWED_MOUNTS`: 403 otherwise). 400 if the image is not on the server, a variable, secret or user profile file is refused, or the repository is refused or cannot be cloned, a capability is unknown or a resource request is invalid or above the user's cap; 403 for a capability the user may not use |
+| `GET /sessions/{id}` | One session: `id`, `owner`, `sharedWith`, `title`, `image`, `containerId`, `secrets` (names), `ownApiKey` (whether it runs with a key of its own rather than the server's), `repository` (`url`, `branch`, `directory`, or null), `inputs` (`name`, `path` in the container), `capabilities`, `resources` (`memoryBytes`, `cpus`; null for no limit), `status`, `agent`, `currentMode`, `modes`, `createdAt`, `updatedAt`, `lastSeq` |
 | `DELETE /sessions/{id}` | Closes it and removes its container; with `?archive=true` its details and events are kept first ([Archiving](#archiving-a-session)). Owner or admin only (403 for users it is shared with); with `archive`, 409 when the owner keeps as many archived sessions as they may, and the session stays open |
 | `GET /archives` | The archived sessions the caller may read, newest first: each session's details as when it closed, plus `archivedAt`, `archivedBy`, `eventCount` and `resumable` (whether it can be resumed) |
 | `GET /archives/{id}` | One of them (404 if there is none or the caller may not read it) |
@@ -820,11 +927,13 @@ whether it logs its user in with Keycloak, and whether someone is), `/login`, `/
 (the login's redirects; the callback answers a page that moves on to `/` by itself, since a redirect from it
 would carry Keycloak's cross-site origin and be refused), and `GET /api/roles` (`[{"id", "name",
 "description", "image", "secrets", "repository", "branch", "capabilities", "memory", "cpus"}]`, `secrets` being names only) and `GET /api/roles/{id}` (adds
-`prompt` and the raw `manifest`; 404 if there is no such role). It also rewrites `POST /api/sessions`: the page
+`prompt` and the raw `manifest`; 404 if there is no such role), and `GET /api/ci` (`{"enabled"}`: whether it
+runs in [CI mode](#ci-mode-one-session-for-a-ci-job)) and, in CI mode, `POST /api/ci/login` (`{"token"}`: a login
+cookie for the job's token). It also rewrites `POST /api/sessions`: the page
 sends `{"title", "role", "repository", "capabilities", "resources", "maxCost", "contextWindow"}`, and the server receives the role's `image`, `secrets` (values from
 `~/.bobcrew/secrets.json`), the file's `BOB_API_KEY` as `apiKey` when it has one, and `userProfile` (files from `~/.bobcrew/user-profile/`), the page's `repository` (`{"url", "branch"}`, or null for none) or else the role's, the page's capabilities (a list, possibly empty) or else the role's, and the page's resources or else the role's (header
 `X-BobCrew-Missing-Secrets` lists the secrets the file does not have; the page may not send `image`, `env`,
-`secrets`, `apiKey` or `userProfile` itself). It rewrites `PUT /api/sessions/{id}/secrets` too: the page sends
+`secrets`, `apiKey`, `userProfile` or `inputs` itself). It rewrites `PUT /api/sessions/{id}/secrets` too: the page sends
 nothing, and the server receives the values the secrets file has now for the session's secrets (the same header
 lists those it lacks). It also rewrites `PUT /api/sessions/{id}/userprofile`: the page sends nothing, and the
 server receives the files from `~/.bobcrew/user-profile/` (the same files sent at session creation). Uploads are streamed through it; other request
@@ -832,7 +941,7 @@ bodies are limited to 2 MB.
 
 Each event is `{"seq", "time", "type", "user", "data"}`. Types: `update` (`data` is the ACP
 `session/update` as the agent sent it), `user_prompt`, `permission_request`,
-`permission_resolved`, `turn_end`, `status`, `error`, `cleared` (the session was cleared: the server dropped all earlier events, and a client shows an empty transcript from here; `data.workspaceWiped` says whether the files went too), `file_uploaded` (`user` uploaded `data.path`, `data.size` bytes), `repository_cloned` (`data.url`, `data.branch`, `data.path`), `shared` (`user` shared the session with
+`permission_resolved` (`data.optionId`, `data.timedOut`, and `data.auto` when the server approved it itself), `turn_end`, `status`, `error`, `cleared` (the session was cleared: the server dropped all earlier events, and a client shows an empty transcript from here; `data.workspaceWiped` says whether the files went too), `file_uploaded` (`user` uploaded `data.path`, `data.size` bytes), `repository_cloned` (`data.url`, `data.branch`, `data.path`), `inputs_mounted` (the session's read-only inputs: `data.inputs`, each `name` and `path`), `shared` (`user` shared the session with
 `data.users`, the whole new list), `secrets_refreshed` (`user` replaced the values of the secrets `data.names`), `user_profile_refreshed` (`user` re-sent `data.count` user profile files), `resumed` (`user` started the agent again: `data.from` is `crash` or `archive`), `compacting` (`user` asked for a compaction, with `data.instructions` if any; the agent's summary follows as a turn, without a `user_prompt`), `compacted` (the agent goes on from that summary in a new session), `wakeup` (the server started a turn the agent asked for with `bobcrew-wakeup`, in place of a `user_prompt`: `data.id`, `data.text` (what the agent was sent) and `data.reason`, `time`, `condition` or `deadline`), `wakeups` (the pending wake-ups changed: `data.wakeups`, the whole list as `GET .../wakeups` answers it; `user` when a user cancelled one). The server keeps the last 5000 events of a
 session, so a client can reconnect with `after` (or `Last-Event-ID`) and miss nothing.
 

@@ -101,6 +101,13 @@ const workspace = ctx.buildTranscriptHtml({ ...session, capabilities: ['docker',
   ev(2, 'file_uploaded', { path: '/opt/workspace/<x>.txt', size: 2048 }, 'alice')], { exportedAt: new Date(), exportedBy: '' });
 assert(workspace.includes('cloned https://github.com/a/&lt;b&gt; (branch main) into /opt/workspace/b'));
 assert(workspace.includes('alice uploaded /opt/workspace/&lt;x&gt;.txt (2.0 KiB)'));
+const auto = ctx.buildTranscriptHtml(session, [
+  ev(1, 'permission_request', { toolCallId: 't', toolCall: { title: 'x' }, options: [{ optionId: 'aa', name: 'Always allow' }] }),
+  ev(2, 'permission_resolved', { toolCallId: 't', outcome: 'selected', optionId: 'aa', auto: true })],
+  { exportedAt: new Date(), exportedBy: '' });
+assert(auto.includes('Approved automatically: Always allow'));
+assert.strictEqual(ctx.workspaceEventText(ev(3, 'inputs_mounted', { inputs: [{ name: 'a', path: '/opt/inputs/a' },
+  { name: 'b', path: '/opt/inputs/b' }] })), 'read-only inputs: /opt/inputs/a, /opt/inputs/b');
 assert(workspace.includes('repository https://github.com/a/&lt;b&gt; (main)'));
 assert(workspace.includes('capabilities docker, &lt;x&gt;'), 'capabilities are shown, escaped');
 assert(!html.includes('capabilities'));

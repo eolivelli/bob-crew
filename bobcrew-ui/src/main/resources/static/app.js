@@ -14,6 +14,7 @@ function readBellPreference() {
 const state = {
   user: '',             // who this UI is signed in as
   loginNeeded: false,   // the UI logs its user in with an identity provider, and nobody is logged in
+  ci: false,            // CI mode: the page shows the one session of a CI job
   servers: [],          // list of configured servers [{name, url}]
   roles: [],            // available roles [{id, name, description, image, secrets, repository, branch, capabilities, memory, cpus}]
   serverLimits: new Map(), // server name -> {capabilities, maxMemoryBytes, maxCpus} from its /me
@@ -73,7 +74,9 @@ async function checked(response) {
       if (detail && (detail.error || detail.message)) message = detail.error || detail.message;
       if (response.status === 401 && detail && detail.login) login = detail.login;
     } catch (e) { /* not JSON */ }
-    if (login) showLogin(message);
+    // CI mode: the job's login page
+    if (login === '/ci-login.html') location.assign(login);
+    else if (login) showLogin(message);
     throw new Error(message);
   }
   return response;
@@ -249,6 +252,8 @@ async function refreshSessions() {
   }
   const current = currentSession();
   if (current) showHeader(current);
+  // CI mode: the job's one session opens by itself, once the job has started it
+  if (state.ci && !state.current && state.sessions.length === 1) select(state.sessions[0].id, state.sessions[0].server);
 }
 
 function showHeader(session) {
@@ -527,6 +532,7 @@ function render(event) {
       break;
     case 'file_uploaded':
     case 'repository_cloned':
+    case 'inputs_mounted':
       add(el('div', 'divider', workspaceEventText(event)));
       break;
     case 'secrets_refreshed':
@@ -699,7 +705,8 @@ function resolvePermission(event) {
   const options = card.querySelector('.options');
   if (options) options.remove();
   const who = event.user ? ' by ' + event.user : '';
-  card.append(el('div', 'result', data.optionId ? `Answered (${data.optionId})${who}` : `Cancelled${who}`));
+  card.append(el('div', 'result', data.auto ? `Approved automatically (${data.optionId})`
+    : data.optionId ? `Answered (${data.optionId})${who}` : `Cancelled${who}`));
 }
 
 // Boxes show when they happened as a tooltip; the age in it is worked out when the pointer arrives, so it is current.
@@ -1474,6 +1481,13 @@ $('show-roles').addEventListener('click', () => showRoles());
 $('hide-roles').addEventListener('click', () => hideRoles());
 
 (async function start() {
+  try {
+    state.ci = (await api('GET', '/ci')).enabled;
+  } catch (e) { /* an older UI: no CI mode */ }
+  if (state.ci) {
+    document.body.classList.add('ci-mode');
+    $('ci-badge').hidden = false;
+  }
   let login = { enabled: false, loggedIn: false };
   try {
     login = await api('GET', '/login');

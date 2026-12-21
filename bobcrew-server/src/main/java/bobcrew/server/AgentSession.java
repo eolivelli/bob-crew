@@ -51,7 +51,7 @@ final class AgentSession {
 
     /** What clients see of a session. */
     record Info(String id, String owner, List<String> sharedWith, String title, String image, String containerId,
-            List<String> secrets, boolean ownApiKey, GitRepository repository,
+            List<String> secrets, boolean ownApiKey, GitRepository repository, List<Inputs.View> inputs,
             List<String> capabilities, Resources resources, AgentSettings agentSettings, Status status, String agent, String currentMode, List<Mode> modes, Instant createdAt, Instant updatedAt,
             long lastSeq) {
     }
@@ -328,7 +328,8 @@ final class AgentSession {
 
     Info info() {
         return new Info(id, owner, sharedWith.stream().sorted().toList(), title, spec.image(),
-                DockerRuntime.shortId(containerId), secretNames, ownApiKey, repository, spec.capabilities(), spec.resources(),
+                DockerRuntime.shortId(containerId), secretNames, ownApiKey, repository, Inputs.views(spec.inputs()),
+                spec.capabilities(), spec.resources(),
                 spec.agentSettings(), status,
                 agentName,
                 currentMode, modes, createdAt, updatedAt, events.lastSeq());
@@ -463,6 +464,9 @@ final class AgentSession {
                 }
                 cloned.put("path", repository.path());
                 events.append(UiEvent.REPOSITORY_CLONED, null, cloned);
+            }
+            if (create && !spec.inputs().isEmpty()) {
+                events.append(UiEvent.INPUTS_MOUNTED, null, Map.of("inputs", Inputs.views(spec.inputs())));
             }
             opener.open(newClient);
         } catch (ApiException e) {
@@ -1119,6 +1123,9 @@ final class AgentSession {
         if (isFirst && repositoryPresent) {
             notes.append(repositoryNote()).append("\n\n");
         }
+        if (isFirst && !spec.inputs().isEmpty()) {
+            notes.append(inputsNote()).append("\n\n");
+        }
         if (isFirst && !secretNames.isEmpty()) {
             notes.append(secretsNote()).append("\n\n");
         }
@@ -1162,6 +1169,12 @@ final class AgentSession {
                 + String.join(", ", secretNames) + ". Read one only where a command needs it (for example "
                 + "\"$(cat " + DockerRuntime.SECRETS_DIR + "/" + secretNames.get(0) + ")\"), and never print, log, "
                 + "commit or send its value anywhere else. git and gh already use GH_TOKEN when it is there.]";
+    }
+
+    String inputsNote() {
+        return "[Inputs: read-only directories given to this session: "
+                + spec.inputs().stream().map(Inputs.Input::target).collect(Collectors.joining(", "))
+                + ". Copy what you need to change into the workspace.]";
     }
 
     String repositoryNote() {
@@ -1341,6 +1354,12 @@ final class AgentSession {
         events.append(UiEvent.PERMISSION_REQUEST, null, asked);
         touch();
 
+        String approve = properties.permissions() != null && properties.permissions().autoApprove()
+                ? allowOption(options) : null;
+        if (approve != null) {
+            // nobody is there to answer (CI mode): approved at once, and recorded as automatic
+            answer.complete(new Decision(approve, null));
+        }
         Decision decision;
         boolean timedOut = false;
         try {
@@ -1364,10 +1383,28 @@ final class AgentSession {
             resolved.put("optionId", decision.optionId());
         }
         resolved.put("timedOut", timedOut);
+        if (approve != null) {
+            resolved.put("auto", true);
+        }
         events.append(UiEvent.PERMISSION_RESOLVED, decision.user(), resolved);
         touch();
         return new AcpSchema.RequestPermissionResponse(decision.optionId() == null
                 ? new AcpSchema.PermissionCancelled() : new AcpSchema.PermissionSelected(decision.optionId()));
+    }
+
+    /**
+     * The option an automatic approval takes: "allow always" (so the agent stops asking for that kind of call), else
+     * "allow once"; null if the agent offered neither, when the request waits as usual.
+     */
+    static String allowOption(List<AcpSchema.PermissionOption> options) {
+        for (String kind : List.of("allow_always", "allow_once")) {
+            for (AcpSchema.PermissionOption option : options) {
+                if (option.kind() != null && kind.equals(option.kind().value())) {
+                    return option.optionId();
+                }
+            }
+        }
+        return null;
     }
 
     /** The option to take when nobody answers: a rejecting one, or none (cancelled) if the agent offered none. */

@@ -124,7 +124,7 @@ h1 { font-size: 20px; margin: 0 0 4px; }
 
 // Replays the session's events into display items, the way the live page builds its cards: chunks
 // of one kind join into one message, a tool call or plan is one card that later updates change.
-// The one-line description of a file_uploaded or repository_cloned event; the page uses it too.
+// The one-line description of a file_uploaded, repository_cloned or inputs_mounted event; the page uses it too.
 function workspaceEventText(event) {
   const data = event.data || {};
   if (event.type === 'file_uploaded') {
@@ -135,6 +135,9 @@ function workspaceEventText(event) {
   }
   if (event.type === 'repository_cloned') {
     return `cloned ${data.url || '?'}${data.branch ? ' (branch ' + data.branch + ')' : ''} into ${data.path || '?'}`;
+  }
+  if (event.type === 'inputs_mounted') {
+    return `read-only inputs: ${(data.inputs || []).map((input) => input.path).join(', ')}`;
   }
   return '';
 }
@@ -305,6 +308,7 @@ function transcriptItems(events) {
         if (!card) break;
         const chosen = card.options.find((option) => option.optionId === data.optionId);
         if (data.timedOut) card.result = 'Nobody answered in time: ' + (chosen ? chosen.name : 'cancelled');
+        else if (data.auto) card.result = 'Approved automatically: ' + (chosen ? chosen.name : data.optionId);
         else if (data.outcome === 'selected') card.result = `${event.user || 'someone'} chose: ${chosen ? chosen.name : data.optionId}`;
         else card.result = 'Cancelled';
         break;
@@ -319,6 +323,7 @@ function transcriptItems(events) {
         break;
       case 'file_uploaded':
       case 'repository_cloned':
+      case 'inputs_mounted':
         items.push({ type: 'divider', time: event.time, text: workspaceEventText(event) });
         break;
       case 'secrets_refreshed':

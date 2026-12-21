@@ -27,7 +27,7 @@ class SessionArchiveTest {
     private static AgentSession.Info info(String id, String owner, List<String> sharedWith) {
         Instant now = Instant.now();
         return new AgentSession.Info(id, owner, sharedWith, "a title", "bobcrew/bob-base:latest", "abc", List.of("GH_TOKEN"),
-                false, null, List.of(), new Resources(null, null), new AgentSettings(null, 270000),
+                false, null, List.of(), List.of(), new Resources(null, null), new AgentSettings(null, 270000),
                 AgentSession.Status.CLOSED, "Fake 1", "agent",
                 List.of(), now, now, 3);
     }

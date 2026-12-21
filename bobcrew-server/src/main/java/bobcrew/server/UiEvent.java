@@ -24,7 +24,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * summary, in a new session of its own) or {@code wakeup} (a turn the server started because the agent asked for it
  * with {@code bobcrew-wakeup}: {@code data.id}, {@code data.text}, what the agent was sent, and {@code data.reason},
  * {@code time}, {@code condition} or {@code deadline}) or {@code wakeups} (the session's pending wake-ups changed;
- * {@code data.wakeups} is the new list, as {@code GET /sessions/{id}/wakeups} answers it)
+ * {@code data.wakeups} is the new list, as {@code GET /sessions/{id}/wakeups} answers it) or {@code inputs_mounted}
+ * (the session's read-only inputs are in the container: {@code data.inputs}, each a {@code name} and {@code path})
  * @param user who caused it, for events caused by a user
  * @param data the details, depending on the type
  */
@@ -68,6 +69,12 @@ public record UiEvent(long seq, Instant time, String type, String user, Object d
 
     /** The server started a turn the agent asked for ({@code bobcrew-wakeup}), in place of a user's prompt. */
     public static final String WAKEUP = "wakeup";
+
+    /**
+     * The session's read-only inputs are mounted ({@link Inputs}): {@code data.inputs} is their list, names and
+     * paths in the container.
+     */
+    public static final String INPUTS_MOUNTED = "inputs_mounted";
 
     /** The session's pending wake-ups changed: {@code data.wakeups} is the whole list. */
     public static final String WAKEUPS = "wakeups";

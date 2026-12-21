@@ -65,6 +65,8 @@ public class SessionManager {
 
     private final SessionArchive archive;
 
+    private final Inputs inputs;
+
     SessionManager(BobCrewProperties properties, DockerRuntime docker, SessionAccessPolicy accessPolicy,
             SessionArchive archive) {
         this.properties = properties;
@@ -72,7 +74,15 @@ public class SessionManager {
         this.accessPolicy = accessPolicy;
         this.archive = archive;
         this.allowedImages = new AllowedImages(properties.docker().allowedImages(), docker.defaultImage());
+        this.inputs = Inputs.allowed(properties.docker().allowedMounts());
         log.info("Agent: {}", properties.agent());
+        if (inputs.enabled()) {
+            log.warn("Sessions may mount these host directories read-only (relabelled for SELinux): {}",
+                    properties.docker().allowedMounts());
+        }
+        if (properties.permissions() != null && properties.permissions().autoApprove()) {
+            log.warn("Permission requests are approved automatically: agents run every command they want to");
+        }
     }
 
     /**
@@ -90,15 +100,18 @@ public class SessionManager {
      * @param apiKey the Bob API key this session uses in place of the server's, which is how each user of a shared
      * server works with their own; null or blank for the server's. Unlike a secret it reaches the agent through
      * the container's environment, the only place Bob reads it from.
-     * @throws ApiException 400 for a bad image, environment, repository or capability, 403 for an image or a
-     * capability the caller may not use, 429 when the server or the user's share of it is full, 502 if the
+     * @param inputs host directories to mount read-only ({@link Inputs}); null or empty for none
+     * @throws ApiException 400 for a bad image, environment, repository, capability or input, 403 for an image, a
+     * capability or an input directory the caller may not use, 429 when the server or the user's share of it is full, 502 if the
      * agent fails
      */
     AgentSession create(Caller caller, String title, String image, Map<String, String> env, Map<String, String> secrets,
             List<ProfileFile> userProfile, GitRepository repository,
-            List<String> capabilities, Resources resources, AgentSettings agentSettings, String apiKey) {
+            List<String> capabilities, Resources resources, AgentSettings agentSettings, String apiKey,
+            List<Inputs.Request> inputs) {
         String owner = caller.name();
         List<String> checkedCapabilities = Capabilities.check(capabilities, caller.capabilities());
+        List<Inputs.Input> checkedInputs = this.inputs.check(inputs, !checkedCapabilities.isEmpty());
         String chosenImage = image == null || image.isBlank() ? docker.defaultImage() : image.strip();
         allowedImages.check(chosenImage);
         Map<String, String> checkedEnv = checkEnv(env);
@@ -107,7 +120,7 @@ public class SessionManager {
         String checkedApiKey = checkApiKey(apiKey);
         String id = UUID.randomUUID().toString();
         AgentSession session = new AgentSession(new DockerRuntime.ContainerSpec(id, owner, chosenImage, checkedEnv,
-                checkedCapabilities, resources, agentSettings),
+                checkedCapabilities, resources, agentSettings, checkedInputs),
                 repository, checkedSecrets, checkedUserProfile, title == null || title.isBlank() ? chosenImage : title.strip(), checkedApiKey,
                 docker, properties);
         admit(session, caller, null);
@@ -121,6 +134,7 @@ public class SessionManager {
                 chosenImage, checkedEnv.keySet(), checkedSecrets.keySet(), checkedUserProfile.size(),
                 (checkedApiKey == null ? "" : ", its own API key")
                         + (repository == null ? "" : ", repository " + repository.url())
+                        + (checkedInputs.isEmpty() ? "" : ", inputs " + checkedInputs)
                         + (checkedCapabilities.isEmpty() ? "" : ", capabilities " + checkedCapabilities
                                 + " (privileged)")
                         + ", memory " + (resources.memoryBytes() == null ? "unlimited" : resources.memoryBytes() + " bytes")
@@ -231,7 +245,7 @@ public class SessionManager {
         String checkedApiKey = checkApiKey(apiKey);
         String title = details.path("title").asString(image);
         AgentSession session = new AgentSession(new DockerRuntime.ContainerSpec(entry.id(), entry.owner(), image,
-                Map.of(), checkedCapabilities, resources, agentSettings), repository, checkedSecrets, checkedUserProfile, title,
+                Map.of(), checkedCapabilities, resources, agentSettings, List.of()), repository, checkedSecrets, checkedUserProfile, title,
                 checkedApiKey, entry.sharedWith(), archive.readEvents(entry.id()), docker, properties);
         admit(session, caller, null);
         try {
@@ -241,6 +255,11 @@ public class SessionManager {
             throw e;
         }
         archive.delete(entry.id());
+        if (!details.path("inputs").isEmpty()) {
+            // host directories of the server that ran it: never mounted again from an archive
+            session.events().append(UiEvent.ERROR, null, Map.of("message", "The session's inputs (/opt/inputs) "
+                    + "are not mounted again when an archive is resumed"));
+        }
         log.info("Archived session {} of {} resumed by {} with image {}, secrets {}", id, entry.owner(), caller.name(),
                 image, checkedSecrets.keySet());
         return session.info();

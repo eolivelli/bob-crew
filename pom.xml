@@ -29,6 +29,7 @@
         <module>bobcrew-test-support</module>
         <module>bobcrew-server</module>
         <module>bobcrew-ui</module>
+        <module>bobcrew-ci</module>
     </modules>
 
     <properties>

@@ -319,3 +319,12 @@ button.active { border-color: var(--accent); color: var(--accent); }
 #close-dialog button[value=archive] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 #close-dialog button.danger { color: var(--bad); }
 .dialog-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* CI mode: one session, started by the CI job */
+body.ci-mode #new-session, body.ci-mode #show-roles, body.ci-mode #refresh-all-secrets,
+body.ci-mode #archived { display: none; }
+#ci-badge { margin-left: 0.4em; }
+body.ci-login main { max-width: 32em; margin: 4em auto; padding: 0 1em; }
+body.ci-login form { display: flex; gap: 0.5em; }
+body.ci-login input { flex: 1; }
+body.ci-login .error { color: #b00020; }

@@ -25,6 +25,8 @@ import com.github.dockerjava.api.command.InspectExecResponse;
 import com.github.dockerjava.api.exception.ConflictException;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.exception.NotModifiedException;
+import com.github.dockerjava.api.model.AccessMode;
+import com.github.dockerjava.api.model.Bind;
 import com.github.dockerjava.api.model.BlkioStatEntry;
 import com.github.dockerjava.api.model.Capability;
 import com.github.dockerjava.api.model.Container;
@@ -33,7 +35,9 @@ import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.MemoryStatsConfig;
 import com.github.dockerjava.api.model.Network;
+import com.github.dockerjava.api.model.SELContext;
 import com.github.dockerjava.api.model.Statistics;
+import com.github.dockerjava.api.model.Volume;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
@@ -51,7 +55,8 @@ import org.springframework.stereotype.Component;
  * which is how containers left behind by an earlier run of this server (one killed with -9, say) are
  * recognised and removed at startup.
  *
- * <p>Containers get no host directories, no host environment and no capabilities; they run as a fixed
+ * <p>Containers get no host directories (but the read-only {@link Inputs} a server allows), no host environment and
+ * no capabilities; they run as a fixed
  * non-root user, on a network of their own where they cannot reach one another. Images are never pulled: one that is not on the Docker host is refused, so what can run is
  * decided by whoever manages that host.
  *
@@ -115,7 +120,11 @@ class DockerRuntime implements Closeable {
 
     /** What a session's container is made of. */
     record ContainerSpec(String sessionId, String owner, String image, Map<String, String> env,
-            List<String> capabilities, Resources resources, AgentSettings agentSettings) {
+            List<String> capabilities, Resources resources, AgentSettings agentSettings, List<Inputs.Input> inputs) {
+
+        ContainerSpec {
+            inputs = inputs == null ? List.of() : List.copyOf(inputs);
+        }
 
         /** Any capability needs a privileged container. */
         boolean privileged() {
@@ -127,7 +136,7 @@ class DockerRuntime implements Closeable {
             // the values may be secrets: names only
             return "ContainerSpec[session=" + sessionId + ", owner=" + owner + ", image=" + image + ", env="
                     + env.keySet() + ", capabilities=" + capabilities + ", resources=" + resources + ", agentSettings="
-                    + agentSettings + "]";
+                    + agentSettings + ", inputs=" + inputs + "]";
         }
     }
 
@@ -325,6 +334,17 @@ class DockerRuntime implements Closeable {
         }
         if (settings.pidsLimit() > 0) {
             host.withPidsLimit(settings.pidsLimit());
+        }
+        if (!spec.inputs().isEmpty()) {
+            if (spec.privileged()) {
+                // Inputs.check refuses this already; a privileged root could mount them again read-write
+                throw new IllegalStateException("inputs on a privileged session");
+            }
+            // read-only, and relabelled (shared) so that SELinux lets containers read them
+            host.withBinds(spec.inputs().stream()
+                .map(input -> new Bind(input.source().toString(), new Volume(input.target()), AccessMode.ro,
+                        SELContext.shared))
+                .toList());
         }
         String user;
         if (spec.privileged()) {

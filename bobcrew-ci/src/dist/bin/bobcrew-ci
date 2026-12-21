@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs one bob-crew session for a CI job; see `bobcrew-ci --help`. Needs Java 21 ($JAVA_HOME or java on the PATH)
+# and Docker, with the session's image already loaded.
+set -euo pipefail
+home="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+exec "$java" -jar "$home/lib/bobcrew-ci.jar" "$@"

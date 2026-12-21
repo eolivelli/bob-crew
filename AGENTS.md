@@ -49,6 +49,11 @@ users and a password-grant test client added through the admin API, skipped like
 (`KeycloakAvailable`). Pulling its pinned image the first time is the other network use. Do not add a test that
 requires the real `bob` binary, the `bobcrew/bob-*` images, or other network access.
 
+`bobcrew-ci`'s end-to-end test, `CiLauncherIT`, is a failsafe test: it runs after `package` (so `mvn install` or
+`mvn verify`, not `mvn test`), runs the launcher with the distribution's server and UI jars, and uses the
+`bobcrew-fake-agent:test` image that `bobcrew-server`'s tests build (skipped without it, unless
+`BOBCREW_REQUIRE_DOCKER=true`).
+
 After changing `bobcrew-fake-agent`, run `mvn install -pl bobcrew-fake-agent` (or build with
 `-am`) before running server tests: they copy its `-all` jar from the local repository into the image.
 
@@ -61,6 +66,7 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 |---|---|
 | `bobcrew-server/` | The service: Spring Boot 4 (Spring MVC, virtual threads), package `bobcrew.server` |
 | `bobcrew-ui/` | Loopback-only UI app, package `bobcrew.ui`; pages in `src/main/resources/static/` |
+| `bobcrew-ci/` | CI mode: `bobcrew-ci`, package `bobcrew.ci`, plain Java (JDK HTTP client, Jackson); runs the server and UI jars as child processes. Its distribution, `target/bobcrew-ci-<version>.tar.gz`, is `bin/bobcrew-ci` and `lib/` (the shaded launcher, the two Spring Boot jars) |
 | `bobcrew-fake-agent/` | `FakeAcpAgent`: scripted ACP agent, hand-written JSON-RPC, no SDK |
 | `bobcrew-test-support/` | Tests only: `TestKeycloak` (a real Keycloak in Docker, with the realm) and `KeycloakAvailable` (the JUnit condition) |
 | `keycloak/bobcrew-realm.json` | The Keycloak realm: roles, the public `bobcrew-ui` client (PKCE, port-less loopback callback), the audience and limit-attribute mappers, the user profile declaring those attributes. `RealmFileTest` keeps it in step with the code |
@@ -84,6 +90,7 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 | `DockerRuntime` | The only class that talks to Docker: creates the sessions' network (inter-container traffic off) and containers (hardened, labelled, never pulling; privileged ones only for allowed capabilities), attaches, execs as the session's user (workspace wipe, file writes, `git clone` through the image's entrypoint), stats, copies files out, writes user profile files and secrets (again on a refresh, then `applyProfile` runs the image's `profile.d` once more), removes; removes this instance's leftover containers at startup and shutdown. |
 | `AllowedImages` | Which images a client may name (`bobcrew.docker.allowed-images` globs, plus the default image). |
 | `Capabilities`, `Resources` | What a session may run besides commands (`docker`, `libvirt`), checked against `bobcrew.allowed-capabilities`; and its memory and CPU limits, checked against the server's caps. |
+| `Inputs` | Host directories mounted read-only at `/opt/inputs/<name>` (CI mode's `--input`): only under `bobcrew.docker.allowed-mounts` (none by default, checked at startup: no system or home directories, since each is relabelled for SELinux, `:z`), compared by real path, never for privileged sessions. Clients see names and container paths only. |
 | `GitRepository` | A repository to clone into a new session: checks the URL (allowed schemes, no credentials) and branch, and names the clone's directory. |
 | `ContainerAcpTransport` | The SDK's `AcpClientTransport` over a container's attach streams. The one class of ours with Reactor types, because the SDK interface has them. |
 | `AgentSettings` | What a session asks of its agent besides its container: Bob's cost limit (`maxCost`, to the container as `BOBCREW_MAX_COST`, which bob-base's `profile.d/30-bob-settings.sh` writes into Bob's settings) and the context window its usage is measured against. In the session's details, so an archive resumes with them. |
@@ -103,7 +110,8 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 | Class | Role |
 |---|---|
 | `ProxyController` | Forwards `/api/**` to the server with the server's token, or the user's login (`OidcLogin.currentToken()`; 401 `{"login": "/login"}` without one); streams responses through, and upload request bodies too (other bodies are read whole, up to 2 MB). Rewrites a secrets refresh (`PUT .../sessions/{id}/secrets`: nothing in, the secrets file's values for the session's secret names out), a restart (`POST .../sessions/{id}/restart`, the same) and an archive's resume (`POST .../archives/{id}/resume`: the archive's secret names, plus `apiKey` and `userProfile` as for a new session). Rewrites session creation: `role` in, the role's `image`, `secrets` (values from `SecretStore`), `apiKey` (the secrets file's `BOB_API_KEY`, with or without a role), `userProfile` (from `UserProfileStore`) and `repository` out; the browser's `repository` (or null) and `capabilities` replace the role's; refuses `image`/`env`/`secrets`/`apiKey`/`userProfile` sent by the browser. |
-| `LocalOnlyFilter` | Refuses anything not coming from the UI's own pages on the loopback interface. |
+| `LocalOnlyFilter` | Refuses anything not coming from the UI's own pages on the loopback interface (in CI mode, also the job's host names, and only with the job's login). |
+| `CiMode`, `CiController` | CI mode (`bobcrew.ui.ci.*`, set by `bobcrew-ci` only): HTTPS required, the host names to answer to, the job's token (`Authorization: Bearer` from the launcher, or `POST /api/ci/login` for a `__Host-` cookie), the inputs `ProxyController` adds to the session; outside CI mode, refuses a non-loopback `server.address`. `GET /api/ci` tells the page. `static/ci-login.html`/`ci-login.js` is the login page. |
 | `ServerConnection` | Server URL, token (none when the login provides it), and the HTTP client with the trusted CA. |
 | `OidcLogin`, `LoginController` | The user's Keycloak login: authorization code with PKCE as a public client, `state` once and for 10 minutes, tokens in memory only, refreshed 30 s before expiry; `/login`, `/login/callback`, `/logout`, `/api/login`. |
 | `RoleRegistry`, `RolesController` | Roles (first prompt, `image`, `secrets` names (`env` is an alias), `repository` and `branch`): Markdown manifests in `~/.bobcrew/roles`, read on every request; `GET /api/roles[/{id}]` answered locally, read-only. UI only, the server knows nothing of roles. Ids must match a strict name pattern and are never joined into a path otherwise; symlinks are ignored. |
@@ -117,6 +125,16 @@ To try a change by hand, follow "Quick start" in the README with the fake agent'
 | `static/theme.js` | The colour theme (`system`, `light`, `dark`), remembered in `localStorage` (`bobcrew.theme`). Loaded in `<head>` so that `data-theme` on the root element is set before the first paint; `app.css` has the dark colours twice (the media query for `system`, `:root[data-theme=dark]`). `app.js` keeps the selector. Tested with `node bobcrew-ui/src/test/js/theme.test.js` (Maven runs it too). |
 | `static/upload.js` | File uploads through `XMLHttpRequest` (fetch reports no upload progress and a file can be gigabytes): progress, the progress line, cancel (`abort()`, safe because the server spools the whole body before writing into the container), failures read as `checked` does. Tested with `node bobcrew-ui/src/test/js/upload.test.js` (Maven runs it too). |
 | `static/transcript-export.js` | Content-to-text helpers and the transcript export (events to a gzipped HTML page). Builds HTML as a string, so all text goes through `esc()`. Tested with `node bobcrew-ui/src/test/js/transcript-export.test.js` (Maven runs it too). |
+
+### CI launcher classes
+
+| Class | Role |
+|---|---|
+| `CiLauncher` | `main`: makes the key material (temporary directory, 700), starts the server (loopback, one session, auto-approve, allowed mounts) and the UI (CI mode, `-Duser.home` of its own so that no `~/.bobcrew/ui.properties` adds servers) with `--name=value` arguments, which win over inherited environment variables; creates the session through the UI with the job's token, prompts, waits, and in `cleanUp` (also the shutdown hook) cancels, archives (`DELETE ?archive=true`), stops both children and deletes the key material. |
+| `CiOptions` | The command line and `USAGE` (exit codes there). |
+| `SessionState` | From the events: when the job is done (a turn ended, idle, no wake-up pending), linger, timeout. |
+| `ConsoleRenderer` | Events to console lines; streamed text gathered into lines (cut at `WRAP` so long ones still show). |
+| `UiClient`, `Certificates` | The launcher's HTTPS client to the UI (trusting only the UI's certificate file); self-signed PEM certificates made with `keytool`. |
 
 ## How a prompt flows
 
@@ -235,6 +253,10 @@ see one transcript.
   UI depends on.
 - **Shutdown**: `SessionManager.closeAll` runs on `ContextClosedEvent`, before the web server's
   graceful shutdown, so that open event streams end first.
+- **CI mode runs jars, not classes**: `CiLauncher` configures the server and the UI with `--name=value` arguments
+  only. Settings a CI machine's environment could carry (`BOBCREW_TOKEN`, `BOBCREW_UI_OIDC_ISSUER_URI`,
+  `BOBCREW_OIDC_ISSUER_URI`, ...) must be overridden there explicitly, or they leak into the job's server or UI;
+  repeating an argument makes Spring join the values, so each setting is given once (`--server-property` replaces).
 
 ## Security rules
 
@@ -287,8 +309,11 @@ the maintainer.
   to `BOBCREW_AGENT_USER` before the agent runs (it exits 77 rather than run the agent as root). Never make
   this the default, never apply it to sessions that did not ask, and keep host mounts out of it too (image
   `VOLUME`s are anonymous and removed with the container).
+  The one host mount is `Inputs` (CI mode's `--input`): read-only always, only under `bobcrew.docker.allowed-mounts`
+  (default none; no system or home directories, since `:z` relabels them), sources compared by real path, refused
+  for privileged sessions, host paths never in details, events or the agent's note. Never add a writable variant.
 - Session creation from the browser goes through the UI's role expansion: the page never sees
-  secret values and cannot pick an image, secrets, an API key, variables or user profile files itself. It may name the
+  secret values and cannot pick an image, secrets, an API key, variables, user profile files or inputs itself. It may name the
   `repository` and branch to clone (the role's are the default; `ProxyController` checks the page's with the
   role's patterns, https and no credentials, and the server checks again), and ask for `capabilities` (the role's
   are the default, the page's list replaces them) and `resources`; the server decides whether they are allowed.
@@ -306,9 +331,17 @@ the maintainer.
   sends the browser there), must only ever complete a login the UI started. It must not redirect to the page:
   every request of a redirect chain that passed through another site arrives as `Sec-Fetch-Site: cross-site`, so the
   filter would refuse `/`. It answers with a page whose meta refresh moves on as a same-origin navigation.
+  Outside CI mode `CiMode` refuses any other `server.address`. CI mode (`CiMode`, set only by `bobcrew-ci`) is the
+  one exception to loopback: HTTPS required, the `Host` allowlist (the job's host names plus loopback) instead of
+  loopback only, and every request but the login page and its assets needs the job's login cookie or token; the
+  Origin, `Sec-Fetch-Site` and `X-BobCrew` checks stay. The cookie (`__Host-`, `Secure`, `HttpOnly`,
+  `SameSite=Strict`) exists in CI mode only; the token is compared in constant time, never logged or printed. Only
+  the launcher (the token) may create the session there.
 - In `app.js`, text from the agent or from other users is inserted with `textContent` only. No
   `innerHTML`, no inline scripts or styles (the Content-Security-Policy forbids them).
-- `--auto-approve` is not in the default agent command, and the permission timeout rejects.
+- `--auto-approve` is not in the default agent command, and the permission timeout rejects. The one exception is
+  `bobcrew.permissions.auto-approve` (default false; CI mode sets it), with which the server answers requests itself
+  and records them as automatic (`data.auto`); never turn it on by default.
 - TLS verification in `ServerConnection` is always on. Do not add a "trust all" option.
 
 ## Conventions

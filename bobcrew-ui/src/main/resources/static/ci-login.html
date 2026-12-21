@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bob-crew CI session · log in</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="favicon.ico" sizes="32x32">
+<link rel="stylesheet" href="app.css">
+<script src="theme.js"></script>
+</head>
+<body class="ci-login">
+<main id="ci-login">
+  <h1>bob-crew CI session</h1>
+  <p>This page shows the session of a CI job. Log in with the job's UI token: the CI job's
+    <code>ui-token</code> file, or the credential it was given.</p>
+  <form id="ci-login-form">
+    <input id="ci-token" type="password" autocomplete="off" placeholder="Token" required>
+    <button type="submit">Log in</button>
+  </form>
+  <p id="ci-login-error" class="error" hidden></p>
+</main>
+<script src="ci-login.js"></script>
+</body>
+</html>
