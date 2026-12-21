@@ -64,8 +64,13 @@ class ConsoleRendererTest {
         render("{\"type\":\"compacted\",\"data\":{}}");
         render(update("{\"sessionUpdate\":\"usage_update\",\"used\":3000,\"size\":0,\"cost\":{\"amount\":0.25}}"));
         render("{\"type\":\"turn_end\",\"data\":{\"stopReason\":\"end_turn\"}}");
+        // the agent's own compaction keeps its task, whose cost goes on
+        render("{\"type\":\"compacted\",\"data\":{\"sameTask\":true}}");
+        render(update("{\"sessionUpdate\":\"usage_update\",\"used\":2000,\"size\":0,\"cost\":{\"amount\":0.5}}"));
+        render("{\"type\":\"turn_end\",\"data\":{\"stopReason\":\"end_turn\"}}");
         assertThat(lines).containsExactly("== turn ended: end_turn (1.25 Bobcoins, context 84k / 200k)",
-                "conversation compacted", "== turn ended: end_turn (1.50 Bobcoins)");
+                "conversation compacted", "== turn ended: end_turn (1.50 Bobcoins)", "conversation compacted",
+                "== turn ended: end_turn (1.75 Bobcoins)");
     }
 
     @Test

@@ -229,8 +229,12 @@ see one transcript.
   checks run through `DockerRuntime.runCheck` (entrypoint, session's user, `timeout(1)`), never on the server. The
   environment note and the wake-up text must not contain the fake agent's keywords (`background`, `tool`, `slow`,
   `plan`, ...), or every test's first turn changes.
-- **Compaction is ours, not Bob's**: Bob's ACP server has no `/compact` (a `/compact` prompt would reach the model
-  as text) and sends no usage figures. `AgentSession.compact` runs a summary turn with Bob's template
+- **Compaction is Bob's when it offers it, ours otherwise**: Bob Shell 2.2.0 lists a `compact` command
+  (`available_commands_update`, which `onUpdate` watches: `nativeCompaction`), and a prompt `/compact [instructions]`
+  compacts its task in place, sends no summary and ends the turn (an empty task: `-32600` "Nothing to compact").
+  `AgentSession.compact` then sends just that, keeps the ACP session, and sets `firstPrompt` again; `compacted`
+  carries `data.sameTask`, so clients do not carry the task's cost over. Bob 2.1.0's ACP server had no `/compact` (a
+  `/compact` prompt would reach the model as text); for agents without the command `AgentSession.compact` runs a summary turn with Bob's template
   (`compactionPrompt`), collects the agent's message chunks while `compactionSummary` is set, then opens a new ACP
   session (same mode) and keeps the summary in `compactNote` for the next prompt, with `firstPrompt` set again. The
   status is RUNNING throughout, so nothing else gets in; any failure leaves the old ACP session in use. The fake

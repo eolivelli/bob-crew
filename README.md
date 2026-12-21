@@ -169,7 +169,8 @@ user, uid and directory), `showenv NAME` (an environment variable),
 `writefile` (writes `out/hello.txt`), `makelink` (a symbolic link `out/link` to `/etc/passwd`), `recall` (the
 prompts its task has had, so you can see a resumed session remember) and `forget` (deletes its task, so that
 resuming it fails). To a compaction it answers `Summary: ` and its task's prompts (with `slow` in the
-instructions, it runs until stopped instead). Its task export carries Bob's `task.costs`: 0.25 and 1000 tokens of
+instructions, it runs until stopped instead); with `FAKE_AGENT_NATIVE_COMPACT=true` in its environment (a session's
+`env`) it compacts by itself instead, as Bob Shell 2.2.0 does. Its task export carries Bob's `task.costs`: 0.25 and 1000 tokens of
 context per prompt. Like Bob it keeps its task on disk and offers `session/resume` and Bob's task export and
 import.
 
@@ -512,8 +513,16 @@ still sends work it started (Bob can leave a command running past its turn). A t
 server sets one (`BOBCREW_PROMPT_TIMEOUT`); when it passes, the agent is asked to stop and the transcript says so.
 
 **Compact** in a session's header frees the agent's context window without losing the thread, like Bob Shell's
-`/compact` in its terminal (which Bob does not offer over ACP; on its own, Bob compacts only when the context is
-90% full). You may give instructions for the summary. The agent writes a summary of the conversation, with Bob's
+`/compact` in its terminal (on its own, Bob compacts only when the context is 90% full). You may give instructions
+for the summary.
+
+Bob Shell 2.2.0 and later offer `/compact` over ACP (an agent that lists a `compact` command), and then bob-crew
+asks Bob for it: Bob summarises its own task, keeps it (and its costs) and goes on from the summary; the
+transcript shows a turn with no text, since Bob does not send the summary, then "conversation compacted". The
+notes a first prompt carries go with your next prompt again. If there is nothing to compact yet, or the
+compaction is stopped, an error says so and the conversation goes on as before.
+
+With older Bob versions bob-crew does it itself: the agent writes a summary of the conversation, with Bob's
 own template, as a turn of its own that you see in the transcript and can stop. Then it goes on in a new agent
 session (for Bob, a new task) in the same container, in the same mode. The summary goes before your next prompt,
 with the notes a first prompt carries (repository, secrets, file links). The transcript keeps everything. If the
@@ -926,7 +935,7 @@ mounted read-only at `/opt/inputs/<name>` (only under `BOBCREW_ALLOWED_MOUNTS`: 
 | `POST /sessions/{id}/cancel` | Stops the running turn. When idle it still sends the agent `session/cancel`, for work it started that outlives the turn (Bob can end a turn while a command it started goes on) |
 | `POST /sessions/{id}/clear` `{"wipeWorkspace": true}` | Starts the conversation over (a fresh agent session in the same container, earlier events forgotten); the session stays open. Deletes everything in the workspace unless `wipeWorkspace` is `false` (the body is optional). Only when idle (409 otherwise) |
 | `GET /sessions/{id}/usage` | Asks the agent, now, what the session cost: `{"cost", "contextTokens", "contextWindow", "maxCost", "tasks", "tasksMissing"}`. `cost` sums the session's Bob tasks (`tasksMissing` of them could not be reported); `contextTokens` is the current task's. Nothing is recorded. 409 if the agent does not report costs (no Bob task export) or the session is not open |
-| `POST /sessions/{id}/compact` `{"instructions": "..."}` | Compacts the conversation: the agent writes a summary (a turn, streamed as events between `compacting` and `compacted`), then goes on from it in a new agent session; the transcript stays. The body is optional. Answers 202; only when idle (409 otherwise). If the summary is stopped or fails, an `error` event says so and nothing changes |
+| `POST /sessions/{id}/compact` `{"instructions": "..."}` | Compacts the conversation: an agent that offers `/compact` (Bob Shell 2.2.0) is sent it, as a turn between `compacting` and `compacted`, and keeps its task; otherwise the agent writes a summary (a turn, streamed as events between `compacting` and `compacted`), then goes on from it in a new agent session; the transcript stays. The body is optional. Answers 202; only when idle (409 otherwise). If the summary is stopped or fails, an `error` event says so and nothing changes |
 | `GET /sessions/{id}/wakeups` | The session's pending [wake-ups](#wake-ups-coming-back-to-something-later), oldest first: `[{"id", "kind" (ONCE, REPEAT or UNTIL), "message", "everySeconds", "until", "createdAt", "deadline", "nextAt", "fired"}]` |
 | `DELETE /sessions/{id}/wakeups/{wakeupId}` | Cancels a wake-up (204; 404 if there is none) |
 | `GET /sessions/{id}/agent-export` | The agent's own export of the conversation, as Bob Shell's `/export json` writes it: `{"version", "exportedAt", "workspace", "tasks": [{"task", "messages"}]}`, every Bob task the session has had, oldest first. Asked of the agent now (409 if it has no task export) |
@@ -954,7 +963,7 @@ bodies are limited to 2 MB.
 Each event is `{"seq", "time", "type", "user", "data"}`. Types: `update` (`data` is the ACP
 `session/update` as the agent sent it), `user_prompt`, `permission_request`,
 `permission_resolved` (`data.optionId`, `data.timedOut`, and `data.auto` when the server approved it itself), `turn_end`, `status`, `error`, `cleared` (the session was cleared: the server dropped all earlier events, and a client shows an empty transcript from here; `data.workspaceWiped` says whether the files went too), `file_uploaded` (`user` uploaded `data.path`, `data.size` bytes), `repository_cloned` (`data.url`, `data.branch`, `data.path`), `inputs_mounted` (the session's read-only inputs: `data.inputs`, each `name` and `path`), `shared` (`user` shared the session with
-`data.users`, the whole new list), `secrets_refreshed` (`user` replaced the values of the secrets `data.names`), `user_profile_refreshed` (`user` re-sent `data.count` user profile files), `resumed` (`user` started the agent again: `data.from` is `crash` or `archive`), `compacting` (`user` asked for a compaction, with `data.instructions` if any; the agent's summary follows as a turn, without a `user_prompt`), `compacted` (the agent goes on from that summary in a new session), `wakeup` (the server started a turn the agent asked for with `bobcrew-wakeup`, in place of a `user_prompt`: `data.id`, `data.text` (what the agent was sent) and `data.reason`, `time`, `condition` or `deadline`), `wakeups` (the pending wake-ups changed: `data.wakeups`, the whole list as `GET .../wakeups` answers it; `user` when a user cancelled one). The server keeps the last 5000 events of a
+`data.users`, the whole new list), `secrets_refreshed` (`user` replaced the values of the secrets `data.names`), `user_profile_refreshed` (`user` re-sent `data.count` user profile files), `resumed` (`user` started the agent again: `data.from` is `crash` or `archive`), `compacting` (`user` asked for a compaction, with `data.instructions` if any; the agent's summary follows as a turn, without a `user_prompt`), `compacted` (the agent goes on from that summary in a new session, or in its own task with `data.sameTask` when it compacted by itself), `wakeup` (the server started a turn the agent asked for with `bobcrew-wakeup`, in place of a `user_prompt`: `data.id`, `data.text` (what the agent was sent) and `data.reason`, `time`, `condition` or `deadline`), `wakeups` (the pending wake-ups changed: `data.wakeups`, the whole list as `GET .../wakeups` answers it; `user` when a user cancelled one). The server keeps the last 5000 events of a
 session, so a client can reconnect with `after` (or `Last-Event-ID`) and miss nothing.
 
 ## Not in this version

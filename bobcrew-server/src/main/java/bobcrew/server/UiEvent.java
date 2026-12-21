@@ -61,10 +61,13 @@ public record UiEvent(long seq, Instant time, String type, String user, Object d
 
     public static final String USER_PROFILE_REFRESHED = "user_profile_refreshed";
 
-    /** A user asked for the conversation to be compacted; the agent's summary turn follows. */
+    /** A user asked for the conversation to be compacted; the agent's summary turn (or its own compaction) follows. */
     public static final String COMPACTING = "compacting";
 
-    /** The conversation was compacted: the agent goes on from the summary, in a new session. */
+    /**
+     * The conversation was compacted: the agent goes on from the summary, in a new session, or in the same one when
+     * the agent compacted it itself ({@code data.sameTask}).
+     */
     public static final String COMPACTED = "compacted";
 
     /** The server started a turn the agent asked for ({@code bobcrew-wakeup}), in place of a user's prompt. */

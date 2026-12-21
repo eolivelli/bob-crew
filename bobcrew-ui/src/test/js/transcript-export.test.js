@@ -144,6 +144,11 @@ live = ctx.nextLiveUsage(live, ev(0, 'compacted', {}));
 live = ctx.nextLiveUsage(live, usageUpdate(3000, 0, 0.25));
 assert.strictEqual(ctx.liveUsageText(live, { contextWindow: 270000 }), '1.50 Bobcoins · context 3k / 270k (1%)');
 assert.strictEqual(ctx.nextLiveUsage(live, ev(0, 'cleared', {})), null);
+// the agent's own compaction keeps its task, whose cost goes on
+live = ctx.nextLiveUsage(null, usageUpdate(16000, 270000, 0.75));
+assert.strictEqual(ctx.nextLiveUsage(live, ev(0, 'compacted', { sameTask: true })), live);
+assert.strictEqual(ctx.compactedText({ user: 'bob', data: { sameTask: true } }),
+  'conversation compacted by bob: the agent summarised it itself and goes on from its summary');
 
 // a compaction says who asked for it, with their instructions, then that the agent goes on from the summary
 assert.strictEqual(ctx.compactingText({ user: 'alice', data: { instructions: 'keep the tests' } }),

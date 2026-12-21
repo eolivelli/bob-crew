@@ -192,7 +192,10 @@ function compactingText(event) {
 
 // The one-line description of a compacted event: the agent goes on from the summary above, in a new session.
 function compactedText(event) {
-  return `conversation compacted by ${event.user || 'someone'}: the agent goes on from the summary above`;
+  const who = event.user || 'someone';
+  return event.data && event.data.sameTask
+    ? `conversation compacted by ${who}: the agent summarised it itself and goes on from its summary`
+    : `conversation compacted by ${who}: the agent goes on from the summary above`;
 }
 
 // The marker for a turn_end event, shown for every turn, so that anything the agent sends later is visibly
@@ -221,11 +224,12 @@ function usageText(usage) {
 
 // Bob Shell 2.2.0 and later report usage after each request to the model (usage_update): the cost of the current
 // Bob task and how full its context is. A compaction starts a new task, so the cost of the one it ended is carried
-// on; a clear starts the count again, as it starts the transcript again. null until the agent has reported any.
+// on (unless the agent compacted its own task, data.sameTask, whose cost goes on); a clear starts the count again,
+// as it starts the transcript again. null until the agent has reported any.
 function nextLiveUsage(usage, event) {
   const data = event.data || {};
   if (event.type === 'cleared') return null;
-  if (event.type === 'compacted' && usage) return { ...usage, earlier: usage.earlier + usage.task, task: 0 };
+  if (event.type === 'compacted' && usage && !data.sameTask) return { ...usage, earlier: usage.earlier + usage.task, task: 0 };
   if (event.type !== 'update' || data.sessionUpdate !== 'usage_update') return usage;
   return {
     earlier: usage ? usage.earlier : 0,

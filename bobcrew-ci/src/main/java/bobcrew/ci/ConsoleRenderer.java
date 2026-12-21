@@ -105,8 +105,10 @@ final class ConsoleRenderer {
             case "resumed" -> line(time, "session resumed (" + data.path("from").asString("?") + ")");
             case "compacting" -> line(time, "compacting the conversation");
             case "compacted" -> {
-                earlierCost += taskCost;
-                taskCost = 0;
+                if (!data.path("sameTask").asBoolean(false)) { // the agent's own compaction keeps the task's cost
+                    earlierCost += taskCost;
+                    taskCost = 0;
+                }
                 line(time, "conversation compacted");
             }
             case "cleared" -> {

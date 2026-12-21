@@ -1051,6 +1051,39 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void anAgentThatCompactsByItselfIsAskedToAndKeepsItsTask() throws Exception {
+        // the fake agent then lists a compact command and answers /compact as Bob Shell 2.2.0 does
+        Map<String, Object> native_ = Map.of("env", Map.of("FAKE_AGENT_NATIVE_COMPACT", "true"));
+        String id = create(native_).get("id").asString();
+        ask(id, "lighthouse");
+        long before = JSON.readTree(send("GET", "/sessions/" + id, null, alice).body()).get("lastSeq").asLong();
+
+        HttpResponse<String> compact = send("POST", "/sessions/" + id + "/compact",
+                "{\"instructions\":\"keep the colours\"}", alice);
+        assertThat(compact.statusCode()).as(compact.body()).isEqualTo(202);
+        List<JsonNode> compaction = events(id, before, event -> isStatus(event, "IDLE"));
+        assertThat(types(compaction)).startsWith("compacting", "status").contains("turn_end", "compacted")
+            .doesNotContain("error", "user_prompt");
+        JsonNode compacted = compaction.stream().filter(event -> event.get("type").asString().equals("compacted"))
+            .findFirst().orElseThrow();
+        assertThat(compacted.get("data").get("sameTask").asBoolean()).isTrue();
+
+        // the same task, compacted by the agent; the next prompt carries the first prompt's notes again
+        String text = ask(id, "recall");
+        assertThat(text).contains("remembered: compacted: ", "lighthouse", "(keep the colours)", "[Environment:");
+        assertThat(usage(id).get("tasks").asInt()).isEqualTo(1);
+
+        // an agent with nothing to compact says so, and the session goes on
+        String empty = create(native_).get("id").asString();
+        before = JSON.readTree(send("GET", "/sessions/" + empty, null, alice).body()).get("lastSeq").asLong();
+        assertThat(send("POST", "/sessions/" + empty + "/compact", null, alice).statusCode()).isEqualTo(202);
+        List<JsonNode> refused = events(empty, before, event -> isStatus(event, "IDLE"));
+        assertThat(types(refused)).contains("error").doesNotContain("compacted");
+        assertThat(refused.stream().filter(event -> event.get("type").asString().equals("error")).findFirst()
+            .orElseThrow().get("data").get("message").asString()).contains("Nothing to compact", "goes on as before");
+    }
+
+    @Test
     void reportsWhatAllTheSessionsTasksCostWhenAsked() throws Exception {
         String id = createSession(null).get("id").asString();
         JsonNode usage = usage(id);

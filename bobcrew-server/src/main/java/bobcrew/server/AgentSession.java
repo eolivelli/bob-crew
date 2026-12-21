@@ -120,6 +120,9 @@ final class AgentSession {
 
     private volatile String currentMode;
 
+    /** Whether the agent compacts by itself: it lists a {@code compact} command (Bob Shell 2.2.0 and later). */
+    private volatile boolean nativeCompaction;
+
     private volatile List<Mode> modes = List.of();
 
     private volatile boolean firstPrompt = true;
@@ -939,9 +942,13 @@ final class AgentSession {
         }
     }
 
+    static final String COMPACT_COMMAND = "compact";
+
     /**
-     * Compacts the conversation, as Bob Shell's {@code /compact} does in its terminal, which its ACP server does not
-     * offer: the agent is asked, in a turn of its own, for a summary of the conversation (Bob's own template, plus
+     * Compacts the conversation. An agent that lists a {@code compact} command (Bob Shell 2.2.0 and later) does it
+     * itself: it gets {@code /compact} and the instructions as a turn, keeps its task (and its costs) and writes its
+     * summary into it without sending it, and the next prompt carries the first prompt's notes again. Otherwise, as
+     * Bob Shell's {@code /compact} does in its terminal, which its ACP server did not offer: the agent is asked, in a turn of its own, for a summary of the conversation (Bob's own template, plus
      * the user's instructions if any), then a fresh ACP session (for Bob, a new task) takes the old one's place in
      * the same container, and the summary goes before the next prompt, with the notes a first prompt carries. The
      * transcript stays as it is: the summary is in it, between a {@link UiEvent#COMPACTING} and a
@@ -957,32 +964,40 @@ final class AgentSession {
                 throw new ApiException(HttpStatus.CONFLICT, "The session is " + status.name().toLowerCase()
                         + "; it can only be compacted when idle (stop the running turn first)");
             }
-            compactionSummary = new StringBuilder();
+            if (!nativeCompaction) {
+                compactionSummary = new StringBuilder();
+            }
             events.append(UiEvent.COMPACTING, user,
                     instructions == null ? Map.of() : Map.of("instructions", instructions));
             setStatus(Status.RUNNING);
         }
+        boolean byAgent = nativeCompaction;
         Thread.ofVirtual().name("compact-" + id).start(() -> {
             String failure = null;
             try {
+                String text = byAgent ? "/" + COMPACT_COMMAND + (instructions == null ? "" : " " + instructions)
+                        : compactionPrompt(instructions);
                 AcpSchema.PromptResponse response = client.prompt(new AcpSchema.PromptRequest(acpSessionId,
-                        List.of(new AcpSchema.TextContent(compactionPrompt(instructions)))));
+                        List.of(new AcpSchema.TextContent(text))));
                 events.append(UiEvent.TURN_END, null, Map.of("stopReason", response.stopReason()));
-                String summary = compactionSummary.toString().strip();
                 String stopReason = response.stopReason() == null ? "" : response.stopReason().value();
                 if (!"end_turn".equals(stopReason)) {
-                    failure = "the agent did not finish the summary (" + stopReason + ")";
-                } else if (summary.isEmpty()) {
-                    failure = "the agent wrote no summary";
+                    failure = "the agent did not finish the " + (byAgent ? "compaction" : "summary") + " (" + stopReason
+                            + ")";
+                } else if (byAgent) {
+                    firstPrompt = true; // its summary may not keep them
+                    events.append(UiEvent.COMPACTED, user, Map.of("sameTask", true));
+                    log.info("Session {}: compacted by {}, by the agent itself", id, user);
                 } else {
-                    failure = continueFromSummary(user, summary);
+                    String summary = compactionSummary.toString().strip();
+                    failure = summary.isEmpty() ? "the agent wrote no summary" : continueFromSummary(user, summary);
                 }
             } catch (AcpConnectionException e) {
                 onAgentExit();
             } catch (RuntimeException e) {
                 if (timedOut(e)) {
                     onPromptTimeout();
-                    failure = "the summary took too long";
+                    failure = "the " + (byAgent ? "compaction" : "summary") + " took too long";
                 } else {
                     log.warn("Session {}: the compaction's summary failed: {}", id, e.toString());
                     failure = rootMessage(e);
@@ -1330,6 +1345,10 @@ final class AgentSession {
         AcpSchema.SessionUpdate update = notification.update();
         if (update instanceof AcpSchema.CurrentModeUpdate modeUpdate) {
             this.currentMode = modeUpdate.currentModeId();
+        }
+        if (update instanceof AcpSchema.AvailableCommandsUpdate commands && commands.availableCommands() != null) {
+            this.nativeCompaction = commands.availableCommands().stream()
+                .anyMatch(command -> COMPACT_COMMAND.equals(command.name()));
         }
         StringBuilder summary = compactionSummary;
         if (summary != null && update instanceof AcpSchema.AgentMessageChunk chunk
